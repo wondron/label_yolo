@@ -1,0 +1,116 @@
+"""图片文件。
+
+图片名在整个项目里不重复，导出时可以放进同一个文件夹：
+    上传、导入的    <原文件名>_<内容指纹前 12 位>
+    视频抽的帧      <批次>_<第几帧，6 位>
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import numpy as np
+
+from app.clients.image_codec import decode_image, make_thumbnail
+from app.core.constants import IMAGE_SUFFIXES
+from app.core.errors import AppError
+from app.repositories.files import atomic_write, read_file, remove_file
+from app.repositories.naming import natural_key, slugify
+from app.repositories.projects import Project
+
+_STORED_SUFFIXES = tuple(dict.fromkeys(IMAGE_SUFFIXES.values()))
+_HASH_LENGTH = 12  # 48 位：十万张不同的图片里碰巧有两张一样的可能不到十万分之二
+_WITH_HASH = re.compile(rf".*_([0-9a-f]{{{_HASH_LENGTH}}})")
+
+
+def image_name(file_stem: str, sha256: str) -> str:
+    return f"{slugify(file_stem, limit=60, fallback='image')}_{sha256[:_HASH_LENGTH]}"
+
+
+def frame_name(key: str, index: int) -> str:
+    return f"{key}_{index:06d}"
+
+
+class ImagesRepository:
+    def list(self, project: Project, key: str) -> list[str]:
+        """这一批的图片名，按人习惯的顺序；视频的帧就是时间顺序。"""
+        try:
+            names = {path.stem for path in (project.images_dir / key).iterdir() if path.suffix in _STORED_SUFFIXES}
+        except FileNotFoundError:
+            return []
+        return sorted((name for name in names if not name.startswith(".")), key=natural_key)
+
+    def frame_indexes(self, project: Project, key: str) -> list[int]:
+        """这段视频已经抽出来的帧号。"""
+        numbers = (name.removeprefix(f"{key}_") for name in self.list(project, key))
+        return [int(number) for number in numbers if re.fullmatch(r"[0-9]{6,}", number)]
+
+    def path(self, project: Project, key: str, name: str) -> Path:
+        found = self._find(project, key, name)
+        if found is None:
+            raise AppError("IMAGE_NOT_FOUND", "没有这张图片，可能已被删除")
+        return found
+
+    def has(self, project: Project, key: str, name: str) -> bool:
+        return self._find(project, key, name) is not None
+
+    def read(self, project: Project, key: str, name: str) -> np.ndarray | None:
+        """像素（BGR）；文件不在了或者坏了返回 None。"""
+        found = self._find(project, key, name)
+        try:
+            return None if found is None else decode_image(read_file(found))
+        except FileNotFoundError:
+            return None
+
+    def add(self, project: Project, key: str, name: str, suffix: str, data: bytes) -> None:
+        directory = project.images_dir / key
+        directory.mkdir(exist_ok=True)
+        atomic_write(directory / f"{name}{suffix}", data)
+
+    def delete(self, project: Project, key: str, name: str) -> bool:
+        """图片和它的缩略图，不包括标注。"""
+        remove_file(self._thumbnail_path(project, key, name))
+        found = self._find(project, key, name)
+        return found is not None and remove_file(found)
+
+    def thumbnail(self, project: Project, key: str, name: str) -> Path:
+        """第一次用到时生成。"""
+        path = self._thumbnail_path(project, key, name)
+        if not path.is_file():
+            data = make_thumbnail(read_file(self.path(project, key, name)))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(path, data)
+        return path
+
+    # -- 认出重复的图片 -------------------------------------------------------------------------
+
+    def hashes(self, project: Project) -> dict[str, str]:
+        """内容指纹 -> 「批次/图片」。指纹就在文件名里，列一遍目录就有了。要拿着 project.lock。"""
+        if project.image_hashes is None:
+            project.image_hashes = {
+                match.group(1): f"{path.parent.name}/{path.stem}"
+                for path in project.images_dir.glob("*/*")
+                if path.suffix in _STORED_SUFFIXES and (match := _WITH_HASH.fullmatch(path.stem))
+            }
+        return project.image_hashes
+
+    @staticmethod
+    def hash_of(sha256: str) -> str:
+        return sha256[:_HASH_LENGTH]
+
+    @staticmethod
+    def forget_hashes(project: Project) -> None:
+        """删过图片：下次用到时重新列。"""
+        project.image_hashes = None
+
+    # -- 路径 ----------------------------------------------------------------------------------
+
+    @staticmethod
+    def _find(project: Project, key: str, name: str) -> Path | None:
+        paths = (project.images_dir / key / f"{name}{suffix}" for suffix in _STORED_SUFFIXES)
+        return next((path for path in paths if path.is_file()), None)
+
+    @staticmethod
+    def _thumbnail_path(project: Project, key: str, name: str) -> Path:
+        return project.thumbs_dir / key / f"{name}.jpg"

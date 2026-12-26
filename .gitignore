@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+.venv/
+
+# 项目数据（图片、标注、模型、导出）和日志，都只留在本机
+backend/data/
+backend/output/
+
+# 模型文件不进仓库
+*.onnx
+*.pt
+*.rknn
+
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+*.tsbuildinfo
+
+.vscode/settings.json

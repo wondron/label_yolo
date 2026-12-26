@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class ImageStatus(StrEnum):
+    """一张图片标到哪一步。"""
+
+    PENDING = "pending"  # 还没标
+    SUGGESTED = "suggested"  # 模型标的，等人确认
+    DONE = "done"  # 标好了；一个框也没有就是负样本
+    SKIPPED = "skipped"  # 跳过，不进数据集
+
+
+class BatchKind(StrEnum):
+    """一批图片是怎么来的。"""
+
+    IMAGES = "images"  # 在页面上传的图片
+    VIDEO = "video"  # 从视频抽的帧
+    FOLDER = "folder"  # 从本机文件夹导入的
+
+
+class JobKind(StrEnum):
+    EXTRACT = "extract"  # 视频抽帧
+    FOLDER = "folder"  # 从文件夹导入
+    AUTO_LABEL = "auto_label"  # 用模型标注
+    EXPORT = "export"  # 导出数据集
+
+
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    FINISHED = "finished"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
+
+
+class SplitMode(StrEnum):
+    """训练集和验证集怎么分。"""
+
+    TAIL = "tail"  # 每批按顺序取最后一段做验证：适合视频，相邻的帧不会分到两边
+    BATCH = "batch"  # 整批整批地分：最能看出对新场景的效果
+    RANDOM = "random"  # 随机抽
+
+
+class UnknownClasses(StrEnum):
+    """导入的标注里有项目没有的类别时怎么办。"""
+
+    ADD = "add"  # 加到项目里
+    DROP = "drop"  # 不要这些框

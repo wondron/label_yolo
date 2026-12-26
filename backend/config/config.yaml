@@ -1,0 +1,36 @@
+# 生效的配置，改完要重启后端。
+
+SERVER_CONFIG:
+  host: 127.0.0.1
+  port: 8350
+  # 允许用哪些地址打开。没有登录，所以别的网站借浏览器发来的请求一律拒绝。
+  # 要给局域网用：host 改成 0.0.0.0，再把这台电脑的局域网地址加进来，并自己管好谁能访问
+  allowed_hosts: [localhost, 127.0.0.1]
+
+STORAGE_CONFIG:
+  # 新建的项目默认放在这里，一个项目一个文件夹。相对路径从 backend/ 算起，也可以写绝对路径
+  data_dir: data
+
+IMPORT_CONFIG:
+  # 单张图片的大小上限（MB）
+  max_image_mb: 50
+  # 允许上传的视频扩展名；真正能不能用，以上传后能否解码为准
+  video_extensions: [mp4, mov, m4v, avi, mkv, webm, flv, wmv, mpg, mpeg, ts]
+  # 单个视频的大小上限（GB）
+  max_video_gb: 10
+  # 抽帧间隔的默认值（秒），上传时可以改
+  default_interval_seconds: 1.0
+  # 单个视频最多抽多少帧；超过就报错，不会悄悄截断
+  max_frames_per_video: 5000
+  # 抽出的帧、转正后的照片用的 JPEG 质量
+  jpeg_quality: 95
+
+MODEL_CONFIG:
+  # 单个模型文件的大小上限（MB）
+  max_model_mb: 1024
+  # 置信度低于这个值的框不要；页面上可以改
+  confidence: 0.25
+  # 有 NVIDIA 显卡就用；用不了时自动改用 CPU
+  use_gpu: true
+  # 用第几块显卡，从 0 开始
+  device_id: 0
