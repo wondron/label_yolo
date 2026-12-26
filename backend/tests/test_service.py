@@ -256,6 +256,8 @@ class SettingsTest(unittest.TestCase):
         """没写开放哪些文件夹时，不能让连上来的人把整台服务器看个遍。"""
         settings = self.load("SERVER_CONFIG: {host: 0.0.0.0, password: '123456'}\nSTORAGE_CONFIG: {data_dir: x}")
         self.assertEqual(settings.storage.allowed_roots, (settings.storage.data_dir,))
+        settings = self.load("SERVER_CONFIG: {password: '123456'}\nSTORAGE_CONFIG: {data_dir: x}")  # 只监听本机，前面放了 nginx
+        self.assertEqual(settings.storage.allowed_roots, (settings.storage.data_dir,))
         settings = self.load("STORAGE_CONFIG: {allowed_roots: [y]}")
         self.assertEqual([root.name for root in settings.storage.allowed_roots], ["y", "data"])
 

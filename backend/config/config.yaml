@@ -16,7 +16,7 @@ STORAGE_CONFIG:
   # 全部数据都在这里，一个项目一个文件夹，备份它就行。相对路径从 backend/ 算起，也可以写绝对路径
   data_dir: data
   # 页面上能用服务器上的哪些文件夹（导入图片、把项目放在别处）。
-  # 不写的话：只在本机用时不限；host 是 0.0.0.0 时只有 data_dir
+  # 不写的话：只在本机用、没设密码时不限；别的情况只有 data_dir
   # allowed_roots: [/data/images]
 
 IMPORT_CONFIG:

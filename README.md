@@ -72,7 +72,10 @@ docker compose up -d --build
 
 ### 从公网访问
 
-密码是明文传的，所以不要把端口直接开到公网。在前面放一个带 HTTPS 的 nginx（写法见 [deploy/nginx.conf](deploy/nginx.conf)），或者用 VPN。nginx 必须把 `Host` 原样传过来，否则登录会被拒绝。
+密码是明文传的，所以不要把端口直接开到公网。用 VPN，或者在前面放一个带 HTTPS 的 nginx，写法见 [deploy/nginx.conf](deploy/nginx.conf)：
+
+- 后端自己的端口不要再对外开：用 Docker 时在 `.env` 里写 `PORT=127.0.0.1:8350`；不用 Docker 时 `host` 写 `127.0.0.1`，密码照样要设。
+- nginx 必须把 `Host` 原样传过来，否则登录会被拒绝。
 
 ### 备份、升级、换密码
 

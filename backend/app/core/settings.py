@@ -185,14 +185,14 @@ def load_settings(path: Path = CONFIG_FILE, local_path: Path = LOCAL_CONFIG_FILE
     base = Settings()
     host = server.text("host", base.server.host)
     is_local = ServerSettings(host=host).local_only
+    password = _password(server, is_local)
     data_dir = storage.path("data_dir", base.storage.data_dir)
     roots = storage.paths("allowed_roots")
+    # 没写的话：自己在本机用不限。设了密码就是要给别人用，哪怕只监听本机（前面放了 nginx）：只开放数据目录，要用别的得写明
+    unlimited = is_local and password is None and not roots
     return Settings(
-        server=ServerSettings(
-            host=host, port=server.integer("port", base.server.port, 1, 65535), password=_password(server, is_local)
-        ),
-        # 没写的话：自己在本机用不限；别的机器连得上时只开放数据目录，要用别的得写明
-        storage=StorageSettings(data_dir=data_dir, allowed_roots=None if is_local and not roots else (*roots, data_dir)),
+        server=ServerSettings(host=host, port=server.integer("port", base.server.port, 1, 65535), password=password),
+        storage=StorageSettings(data_dir=data_dir, allowed_roots=None if unlimited else (*roots, data_dir)),
         imports=ImportSettings(
             max_image_bytes=int(imports.number("max_image_mb", 50, 0.1, 2000) * 2**20),
             video_extensions=tuple(
