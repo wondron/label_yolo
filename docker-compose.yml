@@ -1,0 +1,29 @@
+# 先把 .env.example 复制成 .env，设好密码，再运行：docker compose up -d --build
+services:
+  label-yolo:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-slim}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    image: label-yolo
+    container_name: label-yolo
+    environment:
+      LABEL_YOLO_PASSWORD: ${LABEL_YOLO_PASSWORD:?请在 .env 里设访问密码，至少 6 个字符}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${PORT:-8350}:8350"
+    volumes:
+      # 全部项目、图片和标注
+      - ${DATA_DIR:-./data}:/data
+      # 服务器上已经有的数据，页面上「从服务器文件夹导入」能看到的就是它；只读
+      - ${DATASETS_DIR:-./datasets}:/datasets:ro
+    restart: unless-stopped
+    stop_grace_period: 30s # 让后台任务做完手上这一张
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

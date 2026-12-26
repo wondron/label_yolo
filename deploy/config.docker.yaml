@@ -1,0 +1,6 @@
+# 放进 Docker 镜像里的设置：容器里的位置是固定的，对应服务器上的哪儿、密码是什么，写在 .env 里
+SERVER_CONFIG:
+  host: 0.0.0.0
+STORAGE_CONFIG:
+  data_dir: /data
+  allowed_roots: [/datasets]

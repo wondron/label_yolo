@@ -1,0 +1,15 @@
+# 服务器有 NVIDIA 显卡、装好了 NVIDIA Container Toolkit 时，和 docker-compose.yml 叠在一起用：
+# 在 .env 里写 COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml，命令不变
+services:
+  label-yolo:
+    build:
+      args:
+        ONNXRUNTIME: onnxruntime-gpu[cuda,cudnn]
+    image: label-yolo:gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

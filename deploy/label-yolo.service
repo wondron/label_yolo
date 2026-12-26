@@ -1,0 +1,22 @@
+# 不用 Docker 时，让 systemd 开机自动启动、出错自动重启。
+# 改好 User 和三处路径，然后：
+#   sudo cp deploy/label-yolo.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now label-yolo
+# 看日志：journalctl -u label-yolo -f
+[Unit]
+Description=label-yolo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=label
+WorkingDirectory=/opt/label_yolo/backend
+ExecStart=/opt/label_yolo/backend/.venv/bin/python main.py
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+.git
+.env
+.vscode
+/data
+/datasets
+**/__pycache__
+backend/.venv
+backend/data
+backend/output
+backend/tests
+backend/config/config.local.yaml
+frontend/node_modules
+frontend/dist
+frontend/e2e
+frontend/test-results
+frontend/playwright-report

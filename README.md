@@ -1,0 +1,163 @@
+# label_yolo
+
+通用的 YOLO 目标检测标注工具。装在服务器上，几台电脑用浏览器打开就能一起标；图片、标注、模型都存在服务器上。也可以只在自己的电脑上用。
+
+- **多个项目**：每个项目有自己的图片、类别和模型，互不影响
+- **导入**：从自己的电脑传图片、整个文件夹、视频（自动抽帧）；也能直接用服务器上已经有的数据，YOLO 标注会一起带进来
+- **标注**：画框、改类别，改完自动存；键盘能完成绝大多数操作
+- **模型先标**：上传 ONNX 模型，让它先标一遍，人来确认和改错。确认过的才算数
+- **导出**：标准的 YOLO 数据集（`data.yaml`、`images`、`labels`），下载 zip，或者直接在服务器上训练
+
+没有数据库。标注就是标准的 YOLO txt，全部是普通文件，随时能用别的工具处理或者整个拷走。
+
+## 在自己的电脑上用
+
+要有 Python 3.11 以上和 Node.js 22（22.12 以上）或 24。
+
+```bash
+git clone https://github.com/wondron/label_yolo.git
+cd label_yolo/frontend
+npm ci
+npm run build                                     # 页面，构建一次就行
+cd ../backend
+pip install -r requirements.txt onnxruntime       # 有 NVIDIA 显卡：把 onnxruntime 换成 "onnxruntime-gpu[cuda,cudnn]"
+python main.py
+```
+
+打开 <http://127.0.0.1:8350>。这样启动只有这台电脑自己能打开，不用密码。
+
+## 部署到服务器
+
+### 用 Docker
+
+```bash
+git clone https://github.com/wondron/label_yolo.git
+cd label_yolo
+cp .env.example .env      # 打开它，至少把密码 LABEL_YOLO_PASSWORD 填上
+docker compose up -d --build
+```
+
+在别的电脑上打开 `http://服务器的IP:8350`，输入密码。打不开的话，先看服务器的防火墙有没有放行这个端口。
+
+`.env` 里还能设：
+
+| 设置 | 作用 |
+| --- | --- |
+| `PORT` | 端口，默认 8350 |
+| `DATA_DIR` | 数据存在服务器的哪儿，默认是仓库里的 `data` |
+| `DATASETS_DIR` | 服务器上已经有的数据放在哪儿。它在容器里是 `/datasets`，页面上「从服务器文件夹导入」能看到。只读，不会改它 |
+| `COMPOSE_FILE` | 有 NVIDIA 显卡、装好了 NVIDIA Container Toolkit 时，照 `.env.example` 里写的打开，模型就用显卡跑 |
+| `NODE_IMAGE` 等四项 | 国内服务器下载慢时，换成镜像站 |
+
+容器里是用 root 跑的，所以 `DATA_DIR` 里的文件属于 root：别的用户能读（比如直接拿去训练），要改得用 `sudo`。
+
+### 不用 Docker
+
+1. 在服务器上照上面「在自己的电脑上用」构建页面、装依赖（建议装在 `backend/.venv` 里：`python3 -m venv .venv`）。服务器上没有 Node.js 的话，在自己电脑上构建，把 `frontend/dist` 整个拷过去。
+2. 新建 `backend/config/config.local.yaml`。它不进 git，只写和 [config.yaml](backend/config/config.yaml) 不一样的：
+
+   ```yaml
+   SERVER_CONFIG:
+     host: 0.0.0.0            # 让别的电脑能连上
+     password: "你的密码"      # 至少 6 个字符，要加引号
+   STORAGE_CONFIG:
+     data_dir: /data/label_yolo
+     allowed_roots:           # 服务器上的哪些文件夹能在页面上用。不写就只有 data_dir
+       - /data/datasets
+   ```
+
+3. `python main.py` 启动。要开机自动启动，用 [deploy/label-yolo.service](deploy/label-yolo.service)，改好里面的用户和路径，用法写在文件开头。
+
+只能跑一个进程，不要开多个 worker：后台任务和文件锁都在进程里。
+
+### 从公网访问
+
+密码是明文传的，所以不要把端口直接开到公网。在前面放一个带 HTTPS 的 nginx（写法见 [deploy/nginx.conf](deploy/nginx.conf)），或者用 VPN。nginx 必须把 `Host` 原样传过来，否则登录会被拒绝。
+
+### 备份、升级、换密码
+
+- **备份**：`DATA_DIR`（或 `data_dir`）就是全部数据，用 `rsync` 之类的整个拷走就行。里面各个项目的 `.cache` 可以不备份。
+- **升级**：`git pull`，然后 `docker compose up -d --build`；不用 Docker 的话，重新构建页面、重新装依赖、重启。
+- **换密码**：改完重启。所有人都要重新登录。
+
+## 怎么用
+
+1. **新建项目**：填名字和类别，一行一个，顺序就是编号。已经有标签文件（一行一个类别的 txt）时可以直接读进来。已经有训练好的模型的话，类别顺序最好和它一样。
+2. **导入图片**（「图片」页）：
+   - **从自己的电脑**：把图片、文件夹或视频拖进来，或者点按钮选。选文件夹时里面的图片（包括子文件夹）一起传，算一批。断网了点「接着传」，已经传好的不会重传。
+   - **从服务器**：点「浏览…」选一个文件夹。认得 `images/` 加 `labels/` 的 YOLO 目录，也认图片和 txt 放在一起的；类别名从 `classes.txt` 或 `data.yaml` 里读，按名字和项目的对上。图片是复制进来的，原来的文件夹不动。
+   - 内容一样的图片只留一份，所以同一个文件夹可以反复传，只会补上新的。
+3. **标注**：在图上拖动画框，改完自动存。中途断网的话，页面会一直重试，连上了自动补存，别关掉页面就行。底部那条是全部图片的进度，点哪儿跳到哪儿。
+4. **让模型先标**（可以跳过）：在「自动标注」页上传 ONNX 模型，对好类别，选要标的批次。
+   - 同名的类别自动对上；名字不一样的要自己选（比如模型里叫 `person`，项目里叫 `human`），没选的不会标。选好马上记住，标注页按 `A` 只标一张时用的也是它。
+   - 模型标出来的是「待确认」：都对按 `S`，有错就改，确认之前不会导出。人标过的不会被它动。
+5. **导出**：选批次和训练、验证怎么分。视频建议用「每批取最后一段」：相邻的帧几乎一样，随机分的话验证的分数会虚高。导出以后：
+
+   ```bash
+   yolo detect train model=yolo11n.pt data=解压出来的文件夹/data.yaml epochs=100 imgsz=640
+   ```
+
+   在服务器上训练就不用下载，页面上能直接复制 `data.yaml` 的路径（用 Docker 时那是容器里的路径，`/data` 对应 `DATA_DIR`）。
+
+模型要用 ultralytics 导出的 ONNX 检测模型：`yolo export model=best.pt format=onnx`。YOLOv8、YOLO11、YOLO26 都可以，`nms`、`half`、`dynamic` 怎么选都行。
+
+### 常用的键
+
+| 键 | 作用 |
+| --- | --- |
+| `W` `Q` | 下一张、上一张 |
+| `1`–`9` | 选类别；选中了框时改它的类别 |
+| `S` | 模型标的都对，确认，去下一张 |
+| `N` | 图里没有目标（负样本），去下一张 |
+| `X` | 跳过这张，不进数据集 |
+| `C` | 把上一张的框复制过来 |
+| `A` | 让模型标这一张 |
+| `Delete` | 删除选中的框 |
+| `Ctrl+Z` | 撤销 |
+
+完整的在页面右上角「?」里。
+
+### 几个人一起标
+
+大家用同一个密码。分着标不同的批次就不会碰到一起；两个人正好改了同一张，后存的那个会收到提示，不会把先存的盖掉。
+
+## 项目文件夹里有什么
+
+```text
+project.json                 项目的名字、说明
+classes.txt                  每行一个类别，行号（从 0 开始）就是编号
+images/<批次>/<图片>.jpg      图片。文件名最后 12 位是内容的指纹，用来认出重复的
+labels/<批次>/<图片>.txt      标注，每行「类别 中心x 中心y 宽 高」，按图片宽高归一化
+labels/<批次>/<图片>.skip     这张跳过
+labels/<批次>/<图片>.auto     模型标的、还没确认的，比 txt 多一列置信度
+batches/<批次>.json          这一批叫什么、从哪儿来
+models/                      上传的 ONNX 模型
+auto_label.json              自动标注选的模型、置信度和类别对应
+exports/                     导出的数据集
+.cache/                      缩略图和正在上传的文件，服务停着的时候可以删
+```
+
+- 没有 txt 是还没标；空的 txt 是看过了，图里没有目标（负样本）。
+- 用脚本或别的工具改了 txt，页面上马上能看到。图片不要直接放进 `images/`，请从页面导入。
+- 标注里存的是类别编号，所以类别只能往后加、改名，或者删掉没用过的最后一个。
+- 整个项目文件夹可以拷到别的机器上，用「打开已有项目」加进来。
+
+## 开发
+
+```bash
+cd backend && pip install -r requirements.txt -r requirements-dev.txt onnxruntime && python main.py
+cd frontend && npm ci && npm run dev      # http://localhost:5185，/api 自动转发到 8350
+```
+
+测试：
+
+```bash
+cd backend && python -m unittest discover -s tests -t .
+cd frontend && npm test                   # 画框、筛选、保存这些逻辑
+npx playwright install chromium           # 第一次要装浏览器
+npm run build && npm run test:e2e         # 用真的浏览器连真的后端走一遍，数据在临时目录
+```
+
+浏览器测试默认用 `python` 启动后端，要用别的就设环境变量 `E2E_PYTHON`。
+
+后端是 FastAPI，接口文档在 `/docs`。`backend/app` 里：`api` 是接口，`services` 是导入、自动标注、导出这些过程，`repositories` 管文件怎么存，`clients` 是解码图片视频和跑模型，`workers` 是后台任务。前端是 React + TypeScript，`frontend/src/features` 里一个页面一个文件夹。
