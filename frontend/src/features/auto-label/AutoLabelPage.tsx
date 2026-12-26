@@ -132,7 +132,8 @@ export function AutoLabelPage() {
         <span className="muted">0 到 1。调低会多标出一些，漏的少、错的多</span></label>
 
       <h3>标哪些图片</h3>
-      {candidates.length === 0 ? <p className="muted">没有要标的图片：都已经标过或跳过了。</p>
+      {candidates.length === 0 ? <p className="muted">{batches.some(batch => batch.counts.total > 0)
+        ? '没有要标的图片：都已经标过或跳过了。' : '还没有图片，先到「图片」页导入。'}</p>
         : <ul className="checklist">{candidates.map(batch => <li key={batch.key}><label>
           <input type="checkbox" checked={!skipped.has(batch.key)} onChange={event => setSkipped(current => {
             const next = new Set(current)
