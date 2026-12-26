@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Copy, Download, Trash2 } from 'lucide-react'
+import { deleteExport, downloadUrl, listExports, startExport } from '../../entities/api'
+import { classColor, className } from '../../entities/classes'
+import { isActive, type DatasetExport, type SplitMode } from '../../entities/types'
+import { errorMessage } from '../../shared/api'
+import { copyText } from '../../shared/clipboard'
+import { formatCount, formatTime } from '../../shared/format'
+import { Banner, ConfirmDialog, useToast } from '../../shared/ui'
+import { useProject } from '../workspace/useProject'
+
+const SPLITS: readonly { value: SplitMode; name: string; what: string }[] = [
+  { value: 'tail', name: '每批取最后一段', what: '适合视频：相邻的帧几乎一样，这样分不会一张在训练集、下一张在验证集' },
+  { value: 'batch', name: '整批整批地分', what: '最能看出模型对没见过的场景怎么样，批次多的时候用' },
+  { value: 'random', name: '随机', what: '适合互不相干的照片；视频用它，验证的分数会虚高' },
+]
+
+export function ExportsPage() {
+  const { project, classes, batches, jobs, watch } = useProject()
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
+  const [split, setSplit] = useState<SplitMode | null>(null)
+  const [ratio, setRatio] = useState('20')
+  const [exports, setExports] = useState<DatasetExport[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const candidates = batches.filter(batch => batch.counts.done > 0)
+  const targets = candidates.filter(batch => !skipped.has(batch.key))
+  const total = targets.reduce((sum, batch) => sum + batch.counts.done, 0)
+  // 一张都没确认、上面没列出来的批次也算：人想知道的是还差多少
+  const waiting = batches.filter(batch => !skipped.has(batch.key)).reduce((sum, batch) => sum + batch.counts.suggested, 0)
+  const mode = split ?? (candidates.some(batch => batch.kind === 'video') ? 'tail' : 'random')
+  const percentage = Number(ratio)
+  const valid = Number.isFinite(percentage) && percentage >= 1 && percentage <= 50
+  const running = jobs.find(job => job.kind === 'export' && isActive(job))
+  const finished = jobs.filter(job => job.kind === 'export' && job.status === 'finished').length
+
+  const load = useCallback(() => listExports(project.id).then(setExports).catch(failure => setError(errorMessage(failure))), [project.id])
+  useEffect(() => { void load() }, [load, finished])
+
+  async function start() {
+    setBusy(true)
+    setError(null)
+    try {
+      watch(await startExport(project.id, { batches: targets.map(batch => batch.key), split: mode, val_ratio: percentage / 100 }))
+    } catch (failure) {
+      setError(errorMessage(failure))
+    }
+    setBusy(false)
+  }
+
+  return <>
+    <section className="block">
+      <h2>导出 YOLO 数据集</h2>
+      <p>只导出标好的图片。得到标准的 YOLO 目录（data.yaml、images、labels、classes.txt），解压就能训练。</p>
+      {candidates.length === 0 ? <p className="muted">还没有标好的图片。{waiting > 0 && `模型标的 ${formatCount(waiting)} 张，确认了才算标好。`}</p> : <>
+        <h3>哪些图片</h3>
+        <ul className="checklist">{candidates.map(batch => <li key={batch.key}><label>
+          <input type="checkbox" checked={!skipped.has(batch.key)} onChange={event => setSkipped(current => {
+            const next = new Set(current)
+            if (event.target.checked) next.delete(batch.key)
+            else next.add(batch.key)
+            return next
+          })} /><span>{batch.name}</span><small>{formatCount(batch.counts.done)} 张标好了</small></label></li>)}</ul>
+        <h3>怎么分训练集和验证集</h3>
+        <ul className="splits">{SPLITS.map(({ value, name, what }) => <li key={value}><label>
+          <input type="radio" name="split" checked={mode === value} onChange={() => setSplit(value)} /><span><b>{name}</b><small>{what}</small></span></label></li>)}</ul>
+        <label className="inline-field">验证集占 <input type="text" inputMode="decimal" value={ratio} aria-invalid={!valid} aria-label="验证集占百分之几" onChange={event => setRatio(event.target.value)} /> %</label>
+        {waiting > 0 && <p className="is-waiting">还有 {formatCount(waiting)} 张模型标的等你确认，这次不会导出。</p>}
+        <button type="button" className="button button-primary" disabled={busy || Boolean(running) || total < 2 || !valid || classes.length === 0} onClick={() => void start()}>
+          {running ? `正在导出，${running.done} / ${running.total}` : `导出 ${formatCount(total)} 张`}</button>
+        {total === 1 && <p className="muted">至少要有 2 张标好的，才分得出训练集和验证集。</p>}
+      </>}
+      {error && <Banner kind="error">{error}</Banner>}
+    </section>
+    {exports && exports.length > 0 && <section className="block">
+      <h2>导出过的</h2>
+      <ul className="exports">{exports.map(entry => <ExportRow key={entry.name} entry={entry} onDeleted={load} />)}</ul>
+    </section>}
+  </>
+}
+
+function ExportRow({ entry, onDeleted }: { entry: DatasetExport; onDeleted: () => Promise<void> }) {
+  const { project } = useProject()
+  const toast = useToast()
+  const [asking, setAsking] = useState(false)
+  const ids = [...new Set([...Object.keys(entry.train.boxes), ...Object.keys(entry.val.boxes)])].map(Number).sort((a, b) => a - b)
+  // 验证集里一个也没有的类别，训练时看不到它的精度
+  const unseen = entry.classes.map((_, id) => id).filter(id => entry.train.boxes[id] && !entry.val.boxes[id])
+  const yaml = `${entry.path}${entry.path.includes('\\') ? '\\' : '/'}data.yaml`
+
+  return <li>
+    <div className="export-head">
+      <b>{entry.name}</b><time>{formatTime(entry.created_at)}</time>
+      <a className="button" href={downloadUrl(project.id, entry.name)} download><Download size={16} />下载 zip</a>
+      <button type="button" className="icon-button" aria-label={`删除「${entry.name}」`} title="删除" onClick={() => setAsking(true)}><Trash2 size={16} /></button>
+    </div>
+    <table className="table export-table">
+      <thead><tr><th /><th>图片</th><th>没有目标的</th>{ids.map(id => <th key={id}><span className="class-name"><i style={{ background: classColor(id) }} />{className(entry.classes, id)}</span></th>)}</tr></thead>
+      <tbody>{([['训练', entry.train], ['验证', entry.val]] as const).map(([name, subset]) => <tr key={name}>
+        <th>{name}</th><td>{formatCount(subset.images)}</td><td>{formatCount(subset.backgrounds)}</td>
+        {ids.map(id => <td key={id}>{formatCount(subset.boxes[id] ?? 0)}</td>)}</tr>)}</tbody>
+    </table>
+    {unseen.length > 0 && <p className="is-waiting">验证集里没有「{unseen.map(id => className(entry.classes, id)).join('」「')}」，看不出模型对它们准不准。多标一些，或者换一种分法。</p>}
+    <div className="export-path"><span className="muted">在服务器上：</span><code>{yaml}</code>
+      <button type="button" className="icon-button" aria-label="复制 data.yaml 的路径" title="复制"
+        onClick={() => void copyText(yaml).then(copied => toast(copied ? '复制好了' : '没复制成，请手动选中复制', copied ? 'done' : 'error'))}><Copy size={15} /></button></div>
+    {asking && <ConfirmDialog title="删除这次导出" action="删除" onClose={() => setAsking(false)}
+      onConfirm={async () => { await deleteExport(project.id, entry.name); await onDeleted() }}>
+      <p>只删服务器上导出的这一份，项目里的图片和标注都在，随时能再导出。</p>
+    </ConfirmDialog>}
+  </li>
+}

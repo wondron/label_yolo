@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest'
+import { classColor, parseClassLines } from '../entities/classes'
+import { formatBytes, formatDuration, formatTime, percent } from './format'
+import { formatRoute, parseRoute } from './route'
+
+describe('页面的地址', () => {
+  it('来回转换不变，图片名里可以有中文', () => {
+    const route = { projectId: 'ab12cd34', tab: 'annotate' as const, image: '门口_01_3f2a/门口_01_3f2a_000120' }
+    expect(parseRoute(formatRoute(route))).toEqual(route)
+  })
+  it('不认识的回到首页或者标注页', () => {
+    expect(parseRoute('')).toEqual({ projectId: null, tab: 'annotate', image: null })
+    expect(parseRoute('#/p/ab12cd34/没有').tab).toBe('annotate')
+  })
+})
+
+describe('标签文件', () => {
+  it('一行一个，Windows 的换行、BOM、空行、重复的都能处理', () => {
+    expect(parseClassLines('\uFEFFhuman\r\nhead\r\n\r\n  Head \r\n')).toEqual(['human', 'head'])
+  })
+  it('颜色用完了从头再来', () => {
+    expect(classColor(20)).toBe(classColor(0))
+  })
+})
+
+describe('给人看的数字', () => {
+  it('时长、大小、百分比', () => {
+    expect([formatDuration(75.4), formatDuration(3725)]).toEqual(['1:15', '1:02:05'])
+    expect([formatBytes(10), formatBytes(5 * 1024 ** 2), formatBytes(3 * 1024 ** 3)]).toEqual(['1 KB', '5.0 MB', '3.00 GB'])
+    expect([percent(999, 1000), percent(0, 0)]).toEqual([99, 0]) // 没做完就不能说 100%
+  })
+  it('不是今年的带上年份', () => {
+    const now = new Date(2026, 11, 26)
+    expect(formatTime(new Date(2026, 11, 26, 9, 5).toISOString(), now)).toBe('12-26 09:05')
+    expect(formatTime(new Date(2025, 0, 2, 3, 4).toISOString(), now)).toBe('2025-01-02 03:04')
+  })
+})

@@ -1,0 +1,151 @@
+import { expect, test } from '@playwright/test'
+import { MODEL, boxes, drawBox, imageFolder, login, openProject, saved, uploadFolder } from './helpers'
+
+test.beforeEach(async ({ page }) => { await login(page) })
+
+test('新建项目，上传一整个文件夹，重复的不再存', async ({ page }, info) => {
+  await page.getByRole('button', { name: '新建项目' }).click()
+  await page.getByLabel('名字').fill('行人')
+  await page.getByLabel('标签文件').setInputFiles({ name: 'human.txt', mimeType: 'text/plain', buffer: Buffer.from('human\r\nhead') })
+  await page.locator('dialog').getByRole('button', { name: '新建项目' }).click()
+  const folder = imageFolder(info, '本地照片', 5)
+  await uploadFolder(page, folder, 5)
+  await expect(page.locator('.batches > li')).toHaveCount(1)
+  await expect(page.locator('.batch-name b')).toHaveText('本地照片')
+  await page.getByLabel('选择文件夹').setInputFiles(folder)
+  await expect(page.getByText('5 张已经有了')).toBeVisible()
+  await expect(page.locator('.batches > li')).toHaveCount(1) // 没有多出一个空批次
+})
+
+test('画框、改类别、撤销，自动存好，刷新后还在', async ({ page }, info) => {
+  const id = await openProject(page, '画框', ['human', 'head'])
+  await uploadFolder(page, imageFolder(info, '照片', 2), 2)
+  await page.getByRole('link', { name: '标注', exact: true }).click()
+  await expect(page.locator('.progress-place')).toHaveText('1 / 2')
+  await expect(page.locator('.toolbar .tool').first()).toBeEnabled()
+
+  await drawBox(page, [0.3, 0.3], [0.6, 0.7])
+  await expect(boxes(page)).toHaveCount(1)
+  await page.keyboard.press('2') // 画好的框是选中的：改成 head
+  await expect(page.locator('.canvas-label')).toHaveText('head')
+  await page.keyboard.press('Control+z')
+  await expect(page.locator('.canvas-label')).toHaveText('human')
+  await page.keyboard.press('Control+y')
+  await saved(page)
+
+  const image = new URL(page.url()).hash.split('image=')[1]
+  const [batch, name] = decodeURIComponent(image).split('/')
+  const annotation = await (await page.request.get(`/api/projects/${id}/images/${batch}/${name}/annotation`)).json()
+  expect(annotation.status).toBe('done')
+  expect(annotation.boxes.map((box: { class_id: number }) => box.class_id)).toEqual([1])
+
+  await page.reload()
+  await expect(boxes(page)).toHaveCount(1)
+  await expect(page.locator('.progress-place')).toHaveText('1 / 2')
+
+  await page.keyboard.press('w')
+  await expect(page.locator('.progress-place')).toHaveText('2 / 2')
+  await expect(boxes(page)).toHaveCount(0)
+  await page.keyboard.press('c') // 把上一张的框复制过来
+  await expect(boxes(page)).toHaveCount(1)
+  await saved(page)
+  await expect(page.locator('.chip.is-done small')).toHaveText('2')
+})
+
+test('模型先标一遍，人确认过的才导出', async ({ page }, info) => {
+  const id = await openProject(page, '模型', ['head', 'human'])
+  await uploadFolder(page, imageFolder(info, '照片', 4), 4)
+  await page.getByRole('link', { name: '自动标注' }).click()
+  await page.getByLabel('模型文件').setInputFiles(MODEL)
+  await expect(page.getByLabel('模型的「human」对应')).toHaveValue('1') // 同名的自己对上，编号可以不一样
+  await expect(page.getByLabel('模型的「green」对应')).toHaveValue('')
+  await expect(page.getByText('模型不会标「head」')).toBeVisible()
+
+  // 正在选的时候，别人给项目加了类别：这里跟着有，选好的不动
+  await page.getByLabel('模型的「green」对应').selectOption({ label: 'head' })
+  await expect(page.getByText('模型不会标')).toHaveCount(0)
+  await page.request.post(`/api/projects/${id}/classes`, { data: { names: ['blue'] } })
+  await expect(async () => {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))) // 回到这个窗口
+    await expect(page.getByLabel('模型的「blue」对应')).toHaveValue('2', { timeout: 300 })
+  }).toPass()
+  await expect(page.getByLabel('模型的「green」对应')).toHaveValue('0')
+  await page.reload() // 选了就记住了，不用等开始标
+  await expect(page.getByLabel('模型的「green」对应')).toHaveValue('0')
+  await expect(page.getByLabel('模型的「blue」对应')).toHaveValue('2')
+
+  await page.getByRole('button', { name: '开始标 4 张' }).click()
+  await expect(page.getByText('自动标注完成：看了 4 张，在 4 张里标出 4 个框，等你确认')).toBeVisible()
+
+  await page.getByRole('button', { name: '一张张看' }).click()
+  await expect(page.locator('.canvas-label')).toContainText('human')
+  for (const place of ['2 / 4', '3 / 4']) {
+    await page.waitForTimeout(300) // 刚显示出来的四分之一秒里按 S 不算，免得连按两下
+    await page.keyboard.press('s')
+    await expect(page.locator('.progress-place')).toHaveText(place)
+    await expect(page.locator('.canvas-label')).toContainText('human')
+  }
+  await expect(page.locator('.topbar .badge')).toHaveText('2')
+
+  await page.getByRole('link', { name: '导出' }).click()
+  await expect(page.getByText('还有 2 张模型标的等你确认，这次不会导出')).toBeVisible()
+  await page.getByRole('button', { name: '导出 2 张' }).click()
+  await expect(page.getByText('导出完成：训练 1 张，验证 1 张')).toBeVisible()
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: '下载 zip' }).click()])
+  expect(download.suggestedFilename()).toMatch(/^模型_\d{8}_\d{6}\.zip$/)
+})
+
+test('服务器上已有的数据集：一层层选文件夹，标注一起进来', async ({ page }) => {
+  await openProject(page, '服务器', ['human'])
+  await page.getByRole('button', { name: '浏览…' }).click()
+  const picker = page.locator('dialog')
+  await expect(picker.locator('.picker-place code')).toHaveText(/shared$/) // 只开放了一个文件夹，直接从它里面开始
+  await expect(picker.getByRole('button', { name: '上一层' })).toBeDisabled()
+  await picker.getByRole('button', { name: 'old-dataset' }).click()
+  await expect(picker.locator('.picker-place code')).toHaveText(/old-dataset$/)
+  await expect(picker.getByRole('button', { name: '上一层' })).toBeEnabled()
+  await picker.getByRole('button', { name: '用这个文件夹' }).click()
+  await page.getByRole('button', { name: '导入', exact: true }).click()
+  await expect(page.getByText('从文件夹导入完成：导入 3 张图片，3 张带标注；新加了类别：hat')).toBeVisible()
+  await page.locator('.batches').getByRole('button', { name: '标注', exact: true }).click()
+  await expect(boxes(page)).toHaveCount(1)
+  await expect(page.locator('.classes')).toContainText('hat') // 刚加的类别不用刷新页面就有
+
+  await page.getByRole('link', { name: '图片' }).click()
+  await page.getByLabel('服务器上的文件夹').fill(process.platform === 'win32' ? 'C:\\Windows' : '/etc')
+  await page.getByRole('button', { name: '导入', exact: true }).click()
+  await expect(page.getByText('没有开放这个位置')).toBeVisible()
+})
+
+test('两个窗口改同一张：后存的收到提示，不会盖掉先存的', async ({ page, context }, info) => {
+  await openProject(page, '冲突', ['human'])
+  await uploadFolder(page, imageFolder(info, '照片', 1), 1)
+  await page.getByRole('link', { name: '标注', exact: true }).click()
+  await expect(page.locator('.toolbar .tool').first()).toBeEnabled()
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await expect(other.locator('.toolbar .tool').first()).toBeEnabled()
+
+  await drawBox(page, [0.2, 0.2], [0.4, 0.5])
+  await saved(page)
+  await drawBox(other, [0.5, 0.5], [0.8, 0.8])
+  await expect(other.getByText('已经在别的窗口或工具里改过了')).toBeVisible()
+  await other.getByRole('button', { name: /重新加载/ }).click()
+  await expect(boxes(other)).toHaveCount(1)
+  await drawBox(other, [0.5, 0.5], [0.8, 0.8])
+  await saved(other)
+  await expect(boxes(other)).toHaveCount(2)
+})
+
+test('上传到一半断了，能接着传，一张不少也不重复', async ({ page }, info) => {
+  const id = await openProject(page, '断网', ['human'])
+  let sent = 0
+  await page.route('**/batches/*/images?*', route => ++sent > 6 ? route.abort() : route.continue())
+  await page.getByLabel('选择文件夹').setInputFiles(imageFolder(info, '照片', 12))
+  await expect(page.getByRole('button', { name: '接着传' })).toBeVisible()
+  await page.unroute('**/batches/*/images?*')
+  await page.getByRole('button', { name: '接着传' }).click()
+  await expect(page.getByText('传完了，12 / 12 张')).toBeVisible()
+  const { images } = await (await page.request.get(`/api/projects/${id}/images`)).json()
+  expect(images).toHaveLength(12)
+})

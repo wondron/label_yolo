@@ -1,0 +1,38 @@
+import { Dialog } from '../../shared/ui'
+
+const GROUPS: readonly { title: string; keys: readonly (readonly [string, string])[] }[] = [
+  { title: '画框', keys: [
+    ['拖动', '画一个框；在选中的框里拖是挪动，拖边角是改大小'],
+    ['Shift + 拖动', '在选中的框里面再画一个'],
+    ['1 – 9', '选类别；选中了框时，改这个框的类别'],
+    ['E', '类别多于 9 个时，按名字找类别'],
+    ['Delete', '删除选中的框'],
+    ['Ctrl + Z', '撤销；Ctrl + Y 重做'],
+    ['C', '把上一张的框复制过来'],
+  ] },
+  { title: '换图、定结果', keys: [
+    ['W  →', '下一张'],
+    ['Q  ←', '上一张'],
+    ['S', '模型标的都对：确认，去下一张'],
+    ['N', '图里没有目标（负样本），去下一张'],
+    ['X', '跳过，不进数据集，去下一张'],
+    ['A', '让模型标这一张，替换现有的框；Ctrl + Z 能恢复'],
+    ['Shift + Delete', '直接删除这张图片，不能恢复'],
+  ] },
+  { title: '看清楚', keys: [
+    ['滚轮', '缩放；右下角能直接填倍率'],
+    ['空格 + 拖动', '挪动画面，按住中键拖也行'],
+    ['F', '整张图放进画布'],
+    ['按住 H', '暂时藏起所有的框'],
+    ['/', '按图片名找'],
+  ] },
+]
+
+export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  return <Dialog title="快捷键" onClose={onClose} wide>
+    <div className="shortcuts">{GROUPS.map(({ title, keys }) => <section key={title}>
+      <h3>{title}</h3>
+      <dl>{keys.map(([key, what]) => <div key={key}><dt><kbd>{key}</kbd></dt><dd>{what}</dd></div>)}</dl>
+    </section>)}</div>
+  </Dialog>
+}

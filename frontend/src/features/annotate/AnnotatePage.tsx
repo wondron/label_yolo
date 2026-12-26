@@ -1,0 +1,388 @@
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft, ArrowRight, Ban, Check, Copy, LoaderCircle, Redo2, SquareDashed, TriangleAlert, Undo2, WandSparkles,
+} from 'lucide-react'
+import { deleteImages, detectImage, getAnnotation, getAutoLabel, imageUrl } from '../../entities/api'
+import { imageId, type ImageEntry } from '../../entities/types'
+import { errorMessage } from '../../shared/api'
+import { formatCount } from '../../shared/format'
+import { useRoute } from '../../shared/route'
+import { Banner, ConfirmDialog, Empty } from '../../shared/ui'
+import { useProject } from '../workspace/useProject'
+import { BoxCanvas, type BoxCanvasHandle } from './BoxCanvas'
+import { ClassPanel } from './ClassPanel'
+import { FilterBar } from './FilterBar'
+import { ImageList, shortName } from './ImageList'
+import { ProgressRibbon } from './ProgressRibbon'
+import { addBoxes, confirmSuggestion, replaceWithDetection, toggleSkipped, withBoxes, type Snapshot } from './editor'
+import { NO_FILTER, countByStatus, filterImages, isNarrowed, nextAfterDelete, type Filter } from './filter'
+import type { SaveState } from './saver'
+import { useSession } from './useSession'
+
+const SAVE_TEXT: Record<SaveState['kind'], string> = { saved: '已保存', unsaved: '等一下就存', saving: '正在保存…', failed: '没存上' }
+
+/** 确认、无目标、跳过都会接着去下一张：连按两下时，第二下不能把还没看清的下一张也定了。 */
+const MIN_LOOK_MS = 250
+
+const isOpen = (image: ImageEntry) => image.status === 'pending' || image.status === 'suggested'
+const toRef = (id: string) => ({ batch: id.split('/')[0], name: id.split('/')[1] })
+
+function isTyping(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
+}
+
+export function AnnotatePage({ visible }: {
+  /** 切到别的页时它还留着，只是藏起来，这时不理会按键。 */
+  visible: boolean
+}) {
+  const { project, classes, batches, images, patchImage, dropImages, setClasses, needClassIds } = useProject()
+  const [{ image: asked }, navigate] = useRoute()
+  const [filter, setFilter] = useState<Filter>(NO_FILTER)
+  // 几万张图时重新筛一遍要一会儿：列表晚一拍跟上，打字和按钮不卡
+  const listFilter = useDeferredValue(filter)
+  const [lastId, setLastId] = useState(asked)
+  const [chosenClass, setChosenClass] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [modelError, setModelError] = useState<string | null>(null)
+  const [detecting, setDetecting] = useState(false)
+  const [hideBoxes, setHideBoxes] = useState(false)
+  /** 问过「真的删吗」才删的图片。 */
+  const [doomed, setDoomed] = useState<string[] | null>(null)
+  const canvas = useRef<BoxCanvasHandle>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const classSearch = useRef<HTMLInputElement>(null)
+  /** 正要去哪张：先等手上的存完。这期间屏幕上还是旧的那张，但按键已经不是冲着它来的了。 */
+  const movingTo = useRef<string | null>(null)
+  /** 屏幕上显示的是哪张，从什么时候开始的。 */
+  const shownSince = useRef({ id: '', at: 0 })
+  /** 刚换图就按了 C，标注还没读到：读到了再复制。 */
+  const copyWhenLoaded = useRef<string | null>(null)
+  const busy = useRef(false)
+
+  const byId = useMemo(() => new Map(images.map(image => [imageId(image), image])), [images])
+  const wanted = (visible ? asked : null) ?? lastId
+  // 地址里没说看哪张，或者那张不在了：从第一张还没定的开始
+  const current = (wanted === null ? undefined : byId.get(wanted)) ?? images.find(isOpen) ?? images[0] ?? null
+  const id = current && imageId(current)
+
+  useEffect(() => {
+    if (!visible || id === null) return
+    setLastId(id)
+    if (asked !== id) navigate({ image: id }, { replace: true })
+  }, [visible, id, asked, navigate])
+
+  const shown = useMemo(() => filterImages(images, listFilter, id), [images, listFilter, id])
+  const counts = useMemo(() => countByStatus(images, listFilter), [images, listFilter])
+  const at = useMemo(() => shown.findIndex(image => imageId(image) === id), [shown, id])
+  const next = at >= 0 ? shown[at + 1] : undefined
+
+  const session = useSession(project.id, id, (savedId, now) => patchImage(savedId, {
+    status: now.status, has_boxes: now.boxes.length > 0, class_ids: [...new Set(now.boxes.map(box => box.class_id))].sort((a, b) => a - b),
+  }))
+  const { snapshot, saveState, flush, reload, canUndo, canRedo } = session
+  const boxes = snapshot?.boxes ?? []
+  const selected = boxes.find(box => box.id === selectedId) ?? null
+  const activeClassId = chosenClass !== null && chosenClass < classes.length ? chosenClass : classes.length > 0 ? 0 : null
+
+  useEffect(() => { if (filter.classIds.length > 0) needClassIds() }, [filter.classIds, needClassIds])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  // 后台的模型标到了正开着的这张，或者别人改了它：人还没动过的话，换成新的
+  const listedStatus = current?.status
+  const adopt = useRef(() => {})
+  useEffect(() => {
+    adopt.current = () => {
+      const untouched = snapshot !== null && !canUndo && !canRedo && saveState.kind === 'saved' && !canvas.current?.isDragging()
+      if (untouched && listedStatus !== snapshot.status) reload()
+    }
+  })
+  useEffect(() => adopt.current(), [listedStatus])
+
+  // 下一张多半用得到，先让浏览器取回来
+  const nextUrl = snapshot && next ? imageUrl(project.id, next) : null
+  useEffect(() => { if (nextUrl) new Image().src = nextUrl }, [nextUrl])
+
+  // -- 换图 ----------------------------------------------------------------------------------
+
+  /** 先把手上的存完；没存上就留在原地，让人看到为什么。 */
+  const open = useCallback(async (target: string) => {
+    if (movingTo.current || target === id) return
+    movingTo.current = target
+    let left = false
+    try {
+      if (await flush()) {
+        setSelectedId(null)
+        setNotice(null)
+        setModelError(null)
+        navigate({ image: target }, { replace: true })
+        left = true
+      }
+    } finally {
+      if (!left) movingTo.current = null // 去成了的话，等页面真的换过去再放开，见下面
+    }
+  }, [id, flush, navigate])
+  // 换过去了才放开：不然页面重画之前按下的键会落在刚离开的那张上
+  useEffect(() => { movingTo.current = null }, [id, asked])
+
+  function step(delta: 1 | -1) {
+    const target = at >= 0 ? shown[at + delta] : undefined
+    if (target) void open(imageId(target))
+    else setNotice(`已经是${delta > 0 ? '最后' : '第'}一张${isNarrowed(filter) ? '了（按现在的筛选）' : '了'}`)
+  }
+
+  function changeFilter(value: Filter, jump: boolean) {
+    setFilter(value)
+    if (!jump) return
+    const first = filterImages(images, value, null)
+    if (first.length > 0 && !first.some(image => imageId(image) === id)) void open(imageId(first[0]))
+  }
+
+  function openFirstFound() {
+    const [first] = filterImages(images, filter, null)
+    if (first) void open(imageId(first))
+    else setNotice('没有找到符合条件的图片')
+  }
+
+  // -- 改标注 --------------------------------------------------------------------------------
+
+  function pickClass(classId: number) {
+    setChosenClass(classId)
+    if (selected && selected.class_id !== classId) {
+      session.apply(withBoxes(boxes.map(box => box === selected ? { ...box, class_id: classId } : box)))
+    }
+  }
+
+  function remove(boxId: string | null) {
+    if (!boxes.some(box => box.id === boxId)) return
+    session.apply(withBoxes(boxes.filter(box => box.id !== boxId)))
+    setSelectedId(null)
+  }
+
+  /** 这张图已经显示出来、人看得清了，而且不是正要去别的图。 */
+  const wasSeen = () => !movingTo.current && shownSince.current.id === id && performance.now() - shownSince.current.at >= MIN_LOOK_MS
+
+  function settle(value: Snapshot) {
+    session.apply(value)
+    step(1)
+  }
+
+  function confirm() {
+    if (snapshot?.status === 'suggested' && wasSeen()) settle(confirmSuggestion(snapshot))
+  }
+
+  function markEmpty() {
+    if (!snapshot || !wasSeen()) return
+    // 模型标的框不是人的劳动，不用问；人画的要先删掉，免得按错
+    if (boxes.length > 0 && snapshot.status !== 'suggested') setNotice('这张图上有框。真的没有目标的话，先把框删掉')
+    else settle({ status: 'done', boxes: [] })
+  }
+
+  function skip() {
+    if (!snapshot || !wasSeen()) return
+    if (snapshot.status === 'skipped') session.apply(toggleSkipped(snapshot))
+    else settle(toggleSkipped(snapshot))
+  }
+
+  async function copyPrevious() {
+    if (!current || id === null) return
+    if (movingTo.current || !snapshot) { copyWhenLoaded.current = movingTo.current ?? id; return }
+    const index = images.indexOf(current)
+    const previous = images[index - 1]
+    if (!previous || previous.batch !== current.batch) { setNotice('这是这一批的第一张，前面没有可以复制的'); return }
+    try {
+      const { boxes: copied } = await getAnnotation(project.id, previous)
+      const result = addBoxes(snapshot, copied)
+      if (copied.length === 0) setNotice('上一张没有框')
+      else if (result === snapshot) setNotice('上一张的框这里都已经有了')
+      else session.apply(result)
+    } catch (error) {
+      setNotice(errorMessage(error))
+    }
+  }
+  const copyRef = useRef(copyPrevious)
+  useEffect(() => { copyRef.current = copyPrevious })
+  useEffect(() => {
+    const early = copyWhenLoaded.current
+    if (!snapshot || !early) return
+    copyWhenLoaded.current = null
+    if (early === id) void copyRef.current()
+  }, [snapshot, id])
+
+  const here = useRef(id)
+  useEffect(() => { here.current = id }, [id])
+
+  /** 换成模型找到的框，等人确认。Ctrl+Z 能回到原来的。 */
+  async function labelWithModel() {
+    if (!current || !snapshot || busy.current || movingTo.current) return
+    const target = id
+    busy.current = true
+    setDetecting(true)
+    setModelError(null)
+    try {
+      const { choices } = await getAutoLabel(project.id)
+      if (!choices.model) { setNotice('还没有模型。到「自动标注」页上传一个 ONNX 模型就能用了'); return }
+      const { boxes: found } = await detectImage(project.id, current, choices)
+      if (here.current !== target || movingTo.current) return // 人已经去别的图了
+      let had = false
+      session.update(now => { had = now.boxes.length > 0; return replaceWithDetection(now, found) })
+      setSelectedId(null)
+      const undo = had ? '，原来的框换掉了，Ctrl+Z 能恢复' : ''
+      setNotice(found.length > 0 ? `模型找到 ${found.length} 个${undo}。都对就按 S` : `模型什么也没找到${undo}`)
+    } catch (error) {
+      if (here.current === target) setModelError(errorMessage(error))
+    } finally {
+      busy.current = false
+      setDetecting(false)
+    }
+  }
+
+  // -- 删图片 --------------------------------------------------------------------------------
+
+  /** 删掉这些图。正在看的那张也在里面时，它没存的改动一起不要，删完去列表里的下一张。 */
+  async function deleteNow(ids: string[]) {
+    const gone = new Set(ids)
+    const openGone = id !== null && gone.has(id)
+    const target = openGone ? nextAfterDelete(shown.map(imageId), gone, id) : null
+    if (openGone) {
+      movingTo.current = target ?? '（没有了）'
+      await session.abandon() // 图删了以后，不能再有它的标注写进来
+    }
+    try {
+      const { deleted } = await deleteImages(project.id, ids.map(toRef))
+      setNotice(`删除了 ${formatCount(deleted)} 张图片`)
+    } catch (error) {
+      if (openGone) { movingTo.current = null; reload() }
+      throw error
+    }
+    if (openGone) {
+      setSelectedId(null)
+      setLastId(target)
+      navigate({ image: target }, { replace: true })
+    }
+    dropImages(gone)
+  }
+
+  function deleteCurrent() {
+    if (id === null || busy.current || !wasSeen()) return
+    busy.current = true
+    deleteNow([id]).catch(error => setNotice(errorMessage(error))).finally(() => { busy.current = false })
+  }
+
+  // -- 键盘 ----------------------------------------------------------------------------------
+
+  function onKey(event: KeyboardEvent) {
+    if (!visible || event.defaultPrevented || isTyping(event.target) || document.querySelector('dialog[open], .login')) return
+    const key = event.key.toLowerCase()
+    const command = event.ctrlKey || event.metaKey
+    const run = (action: () => void) => { event.preventDefault(); action() }
+    if (movingTo.current && !(key === 'c' && !command)) return // 会改到正要离开的那张
+    if (command) {
+      if (key === 'z') run(event.shiftKey ? session.redo : session.undo)
+      else if (key === 'y') run(session.redo)
+      else if (key === 's') run(() => void flush())
+      return
+    }
+    if (event.altKey) return
+    if (key === 'arrowright' || key === 'w') run(() => step(1))
+    else if (key === 'arrowleft' || key === 'q') run(() => step(-1))
+    else if (key === 'delete' && event.shiftKey) run(() => { if (!event.repeat) deleteCurrent() })
+    else if (key === 'delete' || key === 'backspace') run(() => remove(selectedId))
+    else if (key === 'escape') setSelectedId(null)
+    else if (event.repeat) return // 下面这些按住不放时，不能一路跑过去
+    else if (key === 's') run(confirm)
+    else if (key === 'n') run(markEmpty)
+    else if (key === 'x') run(skip)
+    else if (key === 'c') run(() => void copyPrevious())
+    else if (key === 'a') run(() => void labelWithModel())
+    else if (key === 'f') run(() => canvas.current?.fit())
+    else if (key === 'h') run(() => setHideBoxes(true))
+    else if (key === '/') run(() => search.current?.focus())
+    else if (key === 'e') run(() => classSearch.current?.focus())
+    else if (/^[1-9]$/.test(key) && Number(key) <= classes.length) run(() => pickClass(Number(key) - 1))
+  }
+  const keyRef = useRef(onKey)
+  useEffect(() => { keyRef.current = onKey })
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => keyRef.current(event)
+    const up = (event: KeyboardEvent) => { if (event.key.toLowerCase() === 'h') setHideBoxes(false) }
+    const blur = () => setHideBoxes(false)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
+
+  // -- 画面 ----------------------------------------------------------------------------------
+
+  if (!current || id === null) {
+    return <Empty title="这个项目还没有图片">
+      <p>导入图片、视频或者整个文件夹，就可以在这里画框了。</p>
+      <div className="empty-actions"><button type="button" className="button button-primary" onClick={() => navigate({ tab: 'images', image: null })}>去导入图片</button></div>
+    </Empty>
+  }
+
+  const status = snapshot?.status
+  const batchName = batches.find(batch => batch.key === current.batch)?.name ?? ''
+  return <div className="annotate">
+    <aside className="images" aria-label="图片">
+      <FilterBar filter={filter} counts={counts} batches={batches} classes={classes} searchRef={search} onChange={changeFilter} onSubmit={openFirstFound} />
+      <ImageList projectId={project.id} images={shown} currentId={id} onOpen={open} onDelete={setDoomed} />
+    </aside>
+
+    <section className="work" aria-label="标注">
+      <div className="toolbar">
+        <button type="button" className="icon-button" aria-label="上一张" title="上一张（Q）" onClick={() => step(-1)}><ArrowLeft size={18} /></button>
+        <button type="button" className="icon-button" aria-label="下一张" title="下一张（W）" onClick={() => step(1)}><ArrowRight size={18} /></button>
+        <span className="toolbar-name" title={`${batchName}\n${current.name}`}><b>{shortName(current)}</b><small>{batchName}</small></span>
+        <span className="toolbar-gap" />
+        <button type="button" className="icon-button" aria-label="撤销" title="撤销（Ctrl+Z）" disabled={!canUndo} onClick={session.undo}><Undo2 size={17} /></button>
+        <button type="button" className="icon-button" aria-label="重做" title="重做（Ctrl+Y）" disabled={!canRedo} onClick={session.redo}><Redo2 size={17} /></button>
+        <button type="button" className="tool" title="把上一张的框复制过来（C）" disabled={!snapshot} onClick={() => void copyPrevious()}><Copy size={15} />复制上一张</button>
+        <button type="button" className="tool" title="让模型标这一张（A）" disabled={!snapshot || detecting} onClick={() => void labelWithModel()}>
+          {detecting ? <LoaderCircle size={15} className="spin" /> : <WandSparkles size={15} />}模型标注</button>
+        <button type="button" className="tool" title="图里没有目标，作为负样本（N）" disabled={!snapshot} onClick={markEmpty}><SquareDashed size={15} />无目标</button>
+        <button type="button" className="tool" title="不放进数据集（X）" disabled={!snapshot} onClick={skip}><Ban size={15} />{status === 'skipped' ? '取消跳过' : '跳过'}</button>
+        {status === 'suggested' && <button type="button" className="tool tool-confirm" title="都对，去下一张（S）" onClick={confirm}><Check size={16} />确认</button>}
+        <span className={`save is-${saveState.kind}`} role="status">
+          {saveState.kind === 'failed' && <TriangleAlert size={14} />}{SAVE_TEXT[saveState.kind]}</span>
+      </div>
+      {saveState.kind === 'failed' && <Banner kind="error">{saveState.message}{' '}
+        {saveState.conflict
+          ? <button type="button" className="text-button" onClick={reload}>重新加载（这里没存的改动不要了）</button>
+          : <button type="button" className="text-button" onClick={() => void flush()}>再试一次</button>}</Banner>}
+      {session.loadError && <Banner kind="error">{session.loadError} <button type="button" className="text-button" onClick={reload}>再试一次</button></Banner>}
+      {modelError && <Banner kind="error">{modelError}</Banner>}
+      {(notice || status === 'suggested' || status === 'skipped') && <p className={`hint ${status === 'suggested' && !notice ? 'is-waiting' : ''}`} role="status">
+        {notice ?? (status === 'suggested' ? '模型标的，等你确认：都对按 S，有错直接改，改完就算标好' : '这张跳过了，不会导出')}</p>}
+      <BoxCanvas ref={canvas} imageUrl={imageUrl(project.id, current)} boxes={boxes} suggested={status === 'suggested'} classes={classes}
+        selectedId={selectedId} activeClassId={activeClassId} disabled={!snapshot} hideBoxes={hideBoxes} onSelect={setSelectedId}
+        onChange={(changed, boxId) => { session.apply(withBoxes(changed)); setSelectedId(boxId) }}
+        onClassMissing={() => setNotice('先在右边加一个类别，再画框')}
+        onShown={() => { shownSince.current = { id, at: performance.now() } }} />
+    </section>
+
+    <ClassPanel projectId={project.id} classes={classes} boxes={boxes} suggested={status === 'suggested'} activeClassId={activeClassId}
+      selectedId={selectedId} searchRef={classSearch} onPick={pickClass} onSelect={setSelectedId} onRemove={remove}
+      onAdded={names => { setClasses(names); setChosenClass(names.length - 1) }} />
+
+    <footer className="progress-bar">
+      <ProgressRibbon projectId={project.id} images={shown} current={at} onJump={index => void open(imageId(shown[index]))} />
+      <span className="progress-place"><b>{formatCount(at + 1)}</b> / {formatCount(shown.length)}</span>
+    </footer>
+
+    {doomed && <ConfirmDialog title={`删除 ${formatCount(doomed.length)} 张图片`} action="删除" onClose={() => setDoomed(null)}
+      onConfirm={() => deleteNow(doomed)}>
+      <p>图片和它们的标注会一起从服务器上删掉，不能恢复。你电脑里原来的文件不受影响。</p>
+    </ConfirmDialog>}
+  </div>
+}
