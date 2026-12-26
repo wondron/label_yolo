@@ -18,7 +18,14 @@ def slugify(text: str, *, limit: int = 40, fallback: str = "item") -> str:
     return f"{slug}_" if slug.upper() in _RESERVED else slug
 
 
-def natural_key(text: str) -> list[str | int]:
-    """数字按大小比：img2 排在 img10 前面。"""
-    parts = re.split(r"([0-9]+)", text.casefold())
-    return [int(part) if index % 2 else part for index, part in enumerate(parts)]
+def readable(name: str) -> str:
+    """Linux 上的文件名可以是任何字节，Windows 打包的中文名常常不是 UTF-8：显示不了的换成问号，免得存记录时出错。"""
+    return name.encode("utf-8", "replace").decode("utf-8")
+
+
+_NUMBER = re.compile(r"[0-9]+")
+
+
+def natural_key(text: str) -> str:
+    """数字按大小比：img2 排在 img10 前面。前面补零，比拆开来一段段比快。"""
+    return _NUMBER.sub(lambda number: number.group().zfill(20), text.casefold())

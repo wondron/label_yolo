@@ -1,4 +1,4 @@
-"""从本机的一个文件夹导入图片，连同已有的 YOLO 标注。图片复制进项目，原来的文件夹不动。
+"""从服务器上的一个文件夹导入图片，连同已有的 YOLO 标注。图片复制进项目，原来的文件夹不动。
 
 认得两种放法：images/ 和 labels/ 两个平行的文件夹（下面可以再分 train、val），或者 txt 和图片放在一起。
 类别名从 classes.txt 或 data.yaml 里找，按名字和项目的类别对上。
@@ -21,20 +21,32 @@ from app.repositories.batches import BatchesRepository, BatchRecord
 from app.repositories.classes import ClassesRepository, same_name
 from app.repositories.files import read_file
 from app.repositories.labels import Box, LabelsRepository, box_from_line
-from app.repositories.naming import natural_key
-from app.repositories.projects import Project, clean_path
+from app.repositories.naming import natural_key, readable
+from app.repositories.places import Places
+from app.repositories.projects import Project
 from app.services.import_images import ImportImages, new_batch
 from app.workers.jobs import Job, JobManager
 
 
-def find_images(root: Path, check: Callable[[], None]) -> list[Path]:
-    """里面全部图片，包括子文件夹；点开头的文件夹是别的程序的缓存，不看。"""
-    found = []
-    for folder, folders, files in os.walk(root):
+def find_images(root: Path, check: Callable[[], None], allows: Callable[[Path], bool]) -> tuple[list[Path], list[Path]]:
+    """里面全部图片，包括子文件夹；点开头的文件夹是别的程序的缓存，不看。
+
+    服务器上的数据集常用软链接拼起来，所以链接也跟着进去。链接到没有开放的位置（allows 说了算）的不进，另外列出来。
+    """
+    found, refused = [], []
+    seen: set[Path] = set()  # 链接可能绕回来
+    for folder, folders, files in os.walk(root, followlinks=True):
         check()
+        real = Path(folder).resolve()
+        if real in seen or not allows(real):
+            folders.clear()
+            if real not in seen:
+                refused.append(Path(folder))
+            continue
+        seen.add(real)
         folders[:] = [name for name in folders if not name.startswith(".")]
         found += [Path(folder, name) for name in files if Path(name).suffix.lower() in IMAGE_SUFFIXES]
-    return sorted(found, key=lambda path: natural_key(str(path)))
+    return sorted(found, key=lambda path: natural_key(str(path))), refused
 
 
 def find_label(image: Path) -> Path | None:
@@ -42,8 +54,9 @@ def find_label(image: Path) -> Path | None:
     parts = image.parts
     candidates = [image.with_suffix(".txt")]
     for index in range(len(parts) - 2, -1, -1):
-        if parts[index].lower() == "images":
-            candidates.insert(0, Path(*parts[:index], "labels", *parts[index + 1 :]).with_suffix(".txt"))
+        if parts[index].lower() == "images":  # Linux 分大小写：Images 旁边是 Labels
+            sibling = {"images": "labels", "Images": "Labels", "IMAGES": "LABELS"}.get(parts[index], "labels")
+            candidates.insert(0, Path(*parts[:index], sibling, *parts[index + 1 :]).with_suffix(".txt"))
             break
     return next((path for path in candidates if path.is_file()), None)
 
@@ -122,8 +135,9 @@ class _ClassMatcher:
 class ImportFolder:
     def __init__(
         self, batches: BatchesRepository, labels: LabelsRepository, classes: ClassesRepository,
-        import_images: ImportImages, jobs: JobManager, settings: ImportSettings,
+        import_images: ImportImages, jobs: JobManager, places: Places, settings: ImportSettings,
     ) -> None:
+        self._places = places
         self._batches = batches
         self._labels = labels
         self._classes = classes
@@ -132,24 +146,22 @@ class ImportFolder:
         self._settings = settings
 
     def start(self, project: Project, path_text: str, unknown: UnknownClasses) -> Job:
-        root = clean_path(path_text)
-        try:
-            if not root.is_dir():
-                raise AppError("FOLDER_NOT_FOUND", f"没有这个文件夹：{root}")
-        except (OSError, ValueError) as exc:
-            raise AppError("FOLDER_NOT_FOUND", f"打不开这个文件夹：{root}") from exc
+        root = self._places.resolve(path_text)
+        if not root.is_dir():
+            raise AppError("FOLDER_NOT_FOUND", f"没有这个文件夹：{root}")
         if root == project.root or project.root in root.parents or root in project.root.parents:
             raise AppError("FOLDER_NOT_FOUND", "这个文件夹和项目自己的文件夹是套在一起的，请选别的文件夹")
-        record = new_batch(root.name or str(root), BatchKind.FOLDER)
+        record = new_batch(readable(root.name or str(root)), BatchKind.FOLDER)
         return self._jobs.submit(Job(
-            kind=JobKind.FOLDER, project_id=project.id, title="从文件夹导入", subject=str(root),
+            kind=JobKind.FOLDER, project_id=project.id, title="从文件夹导入", subject=readable(str(root)),
             work=lambda job: self._run(project, record, root, unknown, job), batches=frozenset({record.key}),
         ))
 
     def _run(self, project: Project, record: BatchRecord, root: Path, unknown: UnknownClasses, job: Job) -> str:
-        files = find_images(root, job.check)
+        files, refused = find_images(root, job.check, self._places.allows)
+        unseen = f"有 {len(refused)} 个子文件夹链接到没有开放的位置，没有看：{readable(str(refused[0]))}" if refused else None
         if not files:
-            raise AppError("FOLDER_EMPTY", f"这个文件夹里没有图片：{root}")
+            raise AppError("FOLDER_EMPTY", f"这个文件夹里没有图片：{readable(str(root))}" + (f"；{unseen}" if unseen else ""))
         job.total = len(files)
         match = _ClassMatcher(project, self._classes, read_dataset_classes(root), unknown)
         tally: Counter[str] = Counter()
@@ -164,16 +176,20 @@ class ImportFolder:
                 self._batches.delete(project, record)
         if tally["坏图"] == len(files):
             raise AppError("IMAGE_UNREADABLE", f"找到 {len(files)} 个图片文件，一张也读不出来")
-        return self._report(tally, match.added)
+        return self._report(tally, match.added) + (f"；{unseen}" if unseen else "")
 
     def _import_one(
         self, project: Project, record: BatchRecord, path: Path, match: _ClassMatcher, tally: Counter[str]
     ) -> None:
-        if path.stat().st_size > self._settings.max_image_bytes:
+        try:
+            data = None if path.stat().st_size > self._settings.max_image_bytes else read_file(path)
+        except OSError:  # 断了的链接、没有权限看、刚被删掉
+            data = None
+        if data is None:
             tally["坏图"] += 1
             return
         try:
-            stored = self._import_images.store(project, record.key, path.name, read_file(path))
+            stored = self._import_images.store(project, record.key, path.name, data)
         except AppError as exc:
             if exc.code != "IMAGE_UNREADABLE":
                 raise

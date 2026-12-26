@@ -46,11 +46,17 @@ class DetectedImage:
     boxes: list[Box]
 
 
-def match_classes(model_names: Iterable[str], chosen: Mapping[str, int], ours: Sequence[str]) -> dict[str, int]:
-    """模型的类别名 -> 项目的类别编号。选过就完全照选的来；换了模型、还没选过，才按同名对上。"""
-    names = list(dict.fromkeys(model_names))
-    picked = {name: class_id for name, class_id in chosen.items() if name in names and class_id < len(ours)}
-    return picked or {name: index for name in names for index, other in enumerate(ours) if same_name(name, other)}
+def match_classes(model_names: Mapping[int, str], chosen: Mapping[str, int | None], ours: Sequence[str]) -> dict[int, int]:
+    """模型的类别编号 -> 项目的类别编号，不要的不在里面。选过的照选的，没选过的按同名对上；页面上显示的是同一个规则。"""
+    matched = {}
+    for number, name in model_names.items():
+        if name in chosen:
+            class_id = chosen[name]
+        else:
+            class_id = next((index for index, other in enumerate(ours) if same_name(name, other)), None)
+        if class_id is not None and class_id < len(ours):
+            matched[number] = class_id
+    return matched
 
 
 class _LoadedModel:
@@ -158,10 +164,21 @@ class AutoLabel:
     # -- 选择 ------------------------------------------------------------------------------
 
     def choices(self, project: Project) -> AutoLabelChoices:
-        """上次选的；没选过就用最近放进来的模型。"""
+        """现在选的；没选过就用最近放进来的模型。"""
         saved = self._choices.load(project) or AutoLabelChoices(None, self._settings.confidence)
+        count = len(self._classes.list(project))
+        known = {name: number for name, number in saved.class_map.items() if number is None or number < count}
         names = [model.name for model in self._models.list(project)]
-        return saved if saved.model in names else replace(saved, model=names[0] if names else None)
+        return replace(saved, class_map=known, model=saved.model if saved.model in names else next(iter(names), None))
+
+    def save_choices(self, project: Project, *, model: str, confidence: float, class_map: Mapping[str, int | None]) -> ModelFile:
+        file = self._models.get(project, model)
+        with project.lock:  # 对好以后、写进去之前，不能有人把类别删了
+            count = len(self._classes.list(project))
+            if any(number is not None and number >= count for number in class_map.values()):
+                raise AppError("CLASS_NOT_FOUND", "类别对应里有不存在的类别，请刷新页面后重选")
+            self._choices.save(project, AutoLabelChoices(file.name, confidence, dict(class_map)))
+        return file
 
     def forget_class(self, project: Project, class_id: int) -> None:
         """类别被删了：以后新加的类别会用到同一个编号，不能接着用给旧类别选的对应。"""
@@ -173,15 +190,12 @@ class AutoLabel:
     # -- 标一整批 --------------------------------------------------------------------------
 
     def start(
-        self, project: Project, *, model: str, confidence: float, class_map: Mapping[str, int], keys: Sequence[str]
+        self, project: Project, *, model: str, confidence: float, class_map: Mapping[str, int | None], keys: Sequence[str]
     ) -> Job:
-        file = self._models.get(project, model)
-        if any(class_id >= len(self._classes.list(project)) for class_id in class_map.values()):
-            raise AppError("CLASS_NOT_FOUND", "类别对应里有不存在的类别，请刷新页面后重选")
+        file = self.save_choices(project, model=model, confidence=confidence, class_map=class_map)
         images = [(key, name) for key in dict.fromkeys(keys) for name in self._undecided(project, key)]
         if not images:
             raise AppError("NOTHING_TO_LABEL", "选的图片都已经标过或跳过了，没有要模型标的")
-        self._choices.save(project, AutoLabelChoices(file.name, confidence, dict(class_map)))
         return self._jobs.submit(Job(
             kind=JobKind.AUTO_LABEL, project_id=project.id, title="自动标注", subject=file.name,
             work=lambda job: self._run(project, file, confidence, class_map, images, job),
@@ -197,15 +211,13 @@ class AutoLabel:
         return [name for name in self._images.list(project, key) if name not in decided]
 
     def _run(
-        self, project: Project, file: ModelFile, confidence: float, class_map: Mapping[str, int],
+        self, project: Project, file: ModelFile, confidence: float, class_map: Mapping[str, int | None],
         images: list[tuple[str, str]], job: Job,
     ) -> str:
         job.note = "正在加载模型"
         # 局部变量：从这里返回时，模型和它占的显存一起还掉
         detector = OnnxDetector(file.path, use_gpu=self._settings.use_gpu, device_id=self._settings.device_id)
-        classes = {number: class_map[name] for number, name in detector.names.items() if name in class_map}
-        if not classes:
-            raise AppError("CLASSES_NOT_MAPPED", "模型里没有选的那些类别，请重新选择类别对应")
+        classes = self._match(project, detector, class_map)
         job.note = f"用 {detector.device} 运行"
         labelled = boxes = 0
         for key, name in images:
@@ -215,6 +227,12 @@ class AutoLabel:
             boxes += found
             job.done += 1
         return f"看了 {len(images)} 张，在 {labelled} 张里标出 {boxes} 个框，等你确认"
+
+    def _match(self, project: Project, detector: OnnxDetector, chosen: Mapping[str, int | None]) -> dict[int, int]:
+        classes = match_classes(detector.names, chosen, self._classes.list(project))
+        if not classes:
+            raise AppError("CLASSES_NOT_MAPPED", "模型的类别和项目的类别一个也没对上。请到「自动标注」页选好对应")
+        return classes
 
     def _label(
         self, project: Project, detector: OnnxDetector, confidence: float, classes: Mapping[int, int], key: str, name: str
@@ -233,7 +251,7 @@ class AutoLabel:
     # -- 标一张 ----------------------------------------------------------------------------
 
     def detect_image(
-        self, project: Project, key: str, name: str, *, model: str, confidence: float, class_map: Mapping[str, int]
+        self, project: Project, key: str, name: str, *, model: str, confidence: float, class_map: Mapping[str, int | None]
     ) -> DetectedImage:
         """模型在这张图里找到的框。什么也不写：由页面放进画布，这样能撤销，保存时也照样检查有没有别人改过。"""
         file = self._models.get(project, model)
@@ -242,14 +260,7 @@ class AutoLabel:
         if image is None:
             raise AppError("IMAGE_UNREADABLE", "这张图片读不出来，文件可能已经损坏")
         with self._loaded.use(file.path) as detector:
-            matched = match_classes(detector.names.values(), class_map, self._classes.list(project))
-            classes = {number: matched[name] for number, name in detector.names.items() if name in matched}
-            if not classes:
-                raise AppError(
-                    "CLASSES_NOT_MAPPED",
-                    "模型的类别和项目的类别一个也对不上（没有同名的）。请到「自动标注」页选好对应，标过一次以后这里就照着标",
-                )
-            found = detector.detect(image, confidence, classes)
+            found = detector.detect(image, confidence, self._match(project, detector, class_map))
             return DetectedImage(detector.device, [Box(**asdict(detection)) for detection in found])
 
     # -- 成批确认、清掉 --------------------------------------------------------------------

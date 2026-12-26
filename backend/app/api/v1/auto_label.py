@@ -10,7 +10,7 @@ from app.core.errors import AppError
 from app.schemas.auto_label import (
     AutoLabelResponse,
     ChoicesItem,
-    DetectRequest,
+    ChoicesRequest,
     DetectResponse,
     ModelItem,
     StartAutoLabelRequest,
@@ -32,12 +32,20 @@ def _model(view: ModelView) -> ModelItem:
     )
 
 
-@router.get("/auto-label", response_model=AutoLabelResponse, summary="有哪些模型，上次选了什么", responses=errors(404))
+@router.get("/auto-label", response_model=AutoLabelResponse, summary="有哪些模型，选了什么", responses=errors(404))
 def get_auto_label(state: StateDep, project: ProjectDep) -> AutoLabelResponse:
     return AutoLabelResponse(
         models=[_model(view) for view in state.auto_label.models(project)],
         choices=ChoicesItem(**asdict(state.auto_label.choices(project))),
     )
+
+
+@router.put(
+    "/auto-label", status_code=204, summary="记住选的模型、置信度和类别对应",
+    description="只是记住，不开始标。", responses=errors(404),
+)
+def save_choices(state: StateDep, project: ProjectDep, body: ChoicesRequest) -> None:
+    state.auto_label.save_choices(project, model=body.model, confidence=body.confidence, class_map=body.class_map)
 
 
 @router.post(
@@ -71,11 +79,11 @@ def start_auto_label(state: StateDep, project: ProjectDep, body: StartAutoLabelR
 
 @router.post(
     "/images/{key}/{name}/detect", response_model=DetectResponse, summary="让模型标这一张",
-    description="只返回找到的框，什么也不写，由页面放进画布再照常保存。class_map 空着就按同名的类别对上。",
+    description="只返回找到的框，什么也不写，由页面放进画布再照常保存。",
     responses=errors(404, 503),
 )
 def detect_image(
-    state: StateDep, project: ProjectDep, key: BatchKey, name: ImageName, body: DetectRequest
+    state: StateDep, project: ProjectDep, key: BatchKey, name: ImageName, body: ChoicesRequest
 ) -> DetectResponse:
     found = state.auto_label.detect_image(
         project, key, name, model=body.model, confidence=body.confidence, class_map=body.class_map

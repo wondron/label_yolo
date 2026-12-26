@@ -54,6 +54,20 @@ class UploadTest(AppCase):
                     wanted_red, _, wanted_blue = expected.getpixel(point)
                     self.assertEqual(red > blue, wanted_red > wanted_blue, point)
 
+    def test_the_list_only_has_images_the_page_can_open(self):
+        key, names = self.add_images(2)
+        for stray in ("手工放进来的 图.jpg", ".写到一半.jpg.tmp", "a.b.png", "Thumbs.db"):
+            (self.root / "images" / key / stray).write_bytes(picture())
+        self.assertEqual([image["name"] for image in self.images()], names)
+        self.assertEqual(self.ok(self.client.get("/api/projects"))["projects"][0]["counts"]["total"], 2)
+
+    def test_the_list_is_compressed_only_for_those_who_can_read_it(self):
+        self.add_images(1)
+        for accepted in ("gzip, br", "identity"):
+            response = self.client.get(f"{self.url}/images", headers={"Accept-Encoding": accepted})
+            self.assertEqual(response.headers.get("Content-Encoding"), "gzip" if "gzip" in accepted else None)
+            self.assertEqual(len(self.ok(response)["images"]), 1)
+
     def test_paths_cannot_leave_the_project(self):
         for path in ("..%2F..%2Fsecret/a", "照片/..%2F..%2Fa", "a.b/c"):
             response = self.client.get(f"{self.url}/images/{path}/file")
@@ -175,6 +189,24 @@ class FolderTest(AppCase):
         self.assertIn("3 张项目里已经有了", self.finish(self.ok(self.bring(root), 202)))
         self.assertEqual(len(self.annotation(first["batch"], first["name"])["boxes"]), 2)
         self.assertEqual(len(self.ok(self.client.get(f"{self.url}/batches"))["batches"]), 1)  # 没有留下空批次
+
+    def link(self, place, target) -> None:
+        try:
+            place.symlink_to(target, target_is_directory=True)
+        except OSError:
+            self.skipTest("这台机器不让建链接（Windows 要开开发者模式）")
+
+    def test_links_are_followed_once(self):
+        root = self.folder()
+        other = self.temp / "另一块硬盘"
+        other.mkdir()
+        (other / "远处.png").write_bytes(picture(200))
+        self.link(root / "images" / "更多", other)
+        self.link(other / "绕回来", root)
+        self.link(root / "images" / "断了.png", self.temp / "没有这个")
+        result = self.finish(self.ok(self.bring(root), 202))
+        self.assertIn("导入 4 张图片", result)
+        self.assertIn("1 张读不出来", result)
 
     def test_folders_that_cannot_be_used(self):
         self.fails(self.bring(self.temp / "没有"), 404, "FOLDER_NOT_FOUND")

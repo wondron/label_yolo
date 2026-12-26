@@ -47,15 +47,3 @@ class OpenProjectRequest(BaseModel):
 class UpdateProjectRequest(BaseModel):
     name: ProjectName | None = None
     description: str | None = Field(None, max_length=500)
-
-
-class SettingsResponse(BaseModel):
-    """页面要知道的服务端设置。"""
-
-    version: str
-    data_dir: str
-    image_extensions: list[str]
-    video_extensions: list[str]
-    max_image_bytes: int
-    max_video_bytes: int
-    default_interval_seconds: float

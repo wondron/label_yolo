@@ -7,19 +7,21 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
 import numpy as np
 
 from app.clients.image_codec import decode_image, make_thumbnail
-from app.core.constants import IMAGE_SUFFIXES
+from app.core.constants import IMAGE_SUFFIXES, KEY_PATTERN
 from app.core.errors import AppError
 from app.repositories.files import atomic_write, read_file, remove_file
 from app.repositories.naming import natural_key, slugify
 from app.repositories.projects import Project
 
 _STORED_SUFFIXES = tuple(dict.fromkeys(IMAGE_SUFFIXES.values()))
+_NAME = re.compile(KEY_PATTERN)
 _HASH_LENGTH = 12  # 48 位：十万张不同的图片里碰巧有两张一样的可能不到十万分之二
 _WITH_HASH = re.compile(rf".*_([0-9a-f]{{{_HASH_LENGTH}}})")
 
@@ -33,17 +35,22 @@ def frame_name(key: str, index: int) -> str:
 
 
 class ImagesRepository:
-    def list(self, project: Project, key: str) -> list[str]:
-        """这一批的图片名，按人习惯的顺序；视频的帧就是时间顺序。"""
+    def names(self, project: Project, key: str) -> set[str]:
+        """这一批有哪些图片，不分先后。名字不合规矩的不是从页面进来的，页面也打不开，不算。"""
         try:
-            names = {path.stem for path in (project.images_dir / key).iterdir() if path.suffix in _STORED_SUFFIXES}
+            files = os.listdir(project.images_dir / key)
         except FileNotFoundError:
-            return []
-        return sorted((name for name in names if not name.startswith(".")), key=natural_key)
+            return set()
+        parts = (file.rpartition(".") for file in files)
+        return {stem for stem, dot, suffix in parts if dot + suffix in _STORED_SUFFIXES and _NAME.fullmatch(stem)}
+
+    def list(self, project: Project, key: str) -> list[str]:
+        """按人习惯的顺序；视频的帧就是时间顺序。"""
+        return sorted(self.names(project, key), key=natural_key)
 
     def frame_indexes(self, project: Project, key: str) -> list[int]:
         """这段视频已经抽出来的帧号。"""
-        numbers = (name.removeprefix(f"{key}_") for name in self.list(project, key))
+        numbers = (name.removeprefix(f"{key}_") for name in self.names(project, key))
         return [int(number) for number in numbers if re.fullmatch(r"[0-9]{6,}", number)]
 
     def path(self, project: Project, key: str, name: str) -> Path:

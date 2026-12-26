@@ -4,10 +4,9 @@ from typing import Annotated, Self
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
-from app.core.constants import BATCH_NAME_MAX
+from app.core.constants import BATCH_NAME_MAX, KEY_PATTERN
 from app.core.enums import BatchKind, ImageStatus, UnknownClasses
 from app.schemas.jobs import JobItem
-from app.schemas.projects import CountsItem
 
 _Fraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
@@ -20,7 +19,6 @@ def _batch_name(text: str) -> str:
 
 
 BatchName = Annotated[str, Field(max_length=BATCH_NAME_MAX), AfterValidator(_batch_name)]
-KEY_PATTERN = r"^[\w-]{1,120}$"
 Key = Annotated[str, Field(pattern=KEY_PATTERN)]
 
 
@@ -39,8 +37,6 @@ class BatchItem(BaseModel):
     name: str
     kind: BatchKind
     created_at: str
-    counts: CountsItem
-    cover: str | None
     video: VideoItem | None
 
 

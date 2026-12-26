@@ -1,4 +1,4 @@
-"""auto_label.json：上次自动标注选的模型、置信度和类别对应，下次自动填上。"""
+"""auto_label.json：自动标注选的模型、置信度和类别对应。整批标和一张张标用的都是它。"""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ logger = logging.getLogger("auto_label")
 class AutoLabelChoices:
     model: str | None  # 模型名；还没选过是 None
     confidence: Annotated[float, Field(ge=CONFIDENCE_MIN, le=CONFIDENCE_MAX)]
-    # 模型的类别名 -> 项目里的类别编号
-    class_map: dict[str, Annotated[int, Field(ge=0)]] = field(default_factory=dict)
+    # 模型的类别名 -> 项目里的类别编号；None 是不要，没写的是没选过
+    class_map: dict[str, Annotated[int, Field(ge=0)] | None] = field(default_factory=dict)
 
 
 _FORMAT = TypeAdapter(AutoLabelChoices)

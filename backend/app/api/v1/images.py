@@ -3,10 +3,10 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import APIRouter, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import FileResponse, Response
 
-from app.api.deps import BatchKey, ImageName, ProjectDep, StateDep
+from app.api.deps import BatchKey, ImageName, ProjectDep, StateDep, long_list
 from app.core.errors import AppError
 from app.repositories.labels import Annotation, Box
 from app.schemas.common import errors
@@ -15,7 +15,6 @@ from app.schemas.images import (
     BoxItem,
     DeleteImagesRequest,
     DeleteImagesResponse,
-    ImageItem,
     ImageListResponse,
     SaveAnnotationRequest,
 )
@@ -35,11 +34,10 @@ def _annotation(annotation: Annotation) -> AnnotationResponse:
 
 @router.get("", response_model=ImageListResponse, summary="项目的全部图片和标到哪一步", responses=errors(404, 503))
 def list_images(
-    state: StateDep, project: ProjectDep,
+    request: Request, state: StateDep, project: ProjectDep,
     classes: Annotated[bool, Query(description="连每张图用到的类别一起给；要读标注文件，第一次会慢一些")] = False,
-) -> ImageListResponse:
-    entries = state.catalog.images(project, classes=classes)
-    return ImageListResponse(images=[ImageItem(**asdict(entry)) for entry in entries])
+) -> Response:
+    return long_list(request, {"images": [entry._asdict() for entry in state.catalog.images(project, classes=classes)]})
 
 
 @router.post(

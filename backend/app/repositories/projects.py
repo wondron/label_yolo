@@ -12,7 +12,7 @@
     exports/<名字>/                 导出的数据集
     .cache/                         上传中的文件和缩略图，没有任务在跑时可以删
 
-有哪些项目记在 output/projects.json；数据目录里新拷进来的项目文件夹会自动认出来。
+有哪些项目记在数据目录的 projects.json 里；新拷进数据目录的项目文件夹会自动认出来。
 """
 
 from __future__ import annotations
@@ -30,23 +30,17 @@ from pathlib import Path
 from app.core.errors import AppError
 from app.repositories.files import atomic_write, read_file
 from app.repositories.naming import slugify
+from app.repositories.places import Places
 
 logger = logging.getLogger("projects")
 
 PROJECT_FILE = "project.json"
+_REGISTRY_FILE = "projects.json"
 _STARTED_AT = time.time()
 
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def clean_path(text: str) -> Path:
-    """用户填的完整路径。资源管理器的「复制文件地址」会在两边加引号。"""
-    path = Path(text.strip().strip('"'))
-    if not path.is_absolute():
-        raise AppError("PROJECT_PATH_INVALID", "请填完整路径，例如 D:\\datasets\\street")
-    return path
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,9 +111,10 @@ class MissingProject:
 
 
 class ProjectRegistry:
-    def __init__(self, data_dir: Path, registry_file: Path) -> None:
+    def __init__(self, data_dir: Path, places: Places) -> None:
         self.data_dir = data_dir
-        self._file = registry_file
+        self._file = data_dir / _REGISTRY_FILE
+        self._places = places
         self._lock = threading.RLock()
         self._paths: list[Path] = []
         # 用户移出列表的：还在数据目录里也不再自动加回来
@@ -186,14 +181,14 @@ class ProjectRegistry:
 
     def create(self, name: str, description: str, path_text: str | None) -> Project:
         with self._lock:
-            root = self._check_free(clean_path(path_text)) if path_text else self._default_folder(name)
+            root = self._check_free(self._places.resolve(path_text)) if path_text else self._default_folder(name)
             root.mkdir(parents=True, exist_ok=True)
             Project(root, ProjectInfo(uuid.uuid4().hex[:8], name, description, utc_now())).save_info()
             return self._add(root)
 
     def open_folder(self, path_text: str) -> Project:
         """把已有的项目文件夹加进列表。"""
-        root = clean_path(path_text)
+        root = self._places.resolve(path_text)
         if not (root / PROJECT_FILE).is_file():
             raise AppError(
                 "PROJECT_INVALID",
@@ -260,6 +255,6 @@ class ProjectRegistry:
         return root
 
     def _save(self) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
         saved = {"projects": [str(path) for path in self._paths], "removed": [str(path) for path in self._removed]}
         atomic_write(self._file, (json.dumps(saved, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))

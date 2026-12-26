@@ -41,7 +41,7 @@ class ProjectTest(AppCase):
         (place / "重要.txt").write_text("别动", encoding="utf-8")
         body = {"name": "x", "path": str(place)}
         self.fails(self.client.post("/api/projects", json=body), 422, "PROJECT_PATH_INVALID")
-        self.fails(self.client.post("/api/projects", json={"name": "x", "path": "相对路径"}), 422, "PROJECT_PATH_INVALID")
+        self.fails(self.client.post("/api/projects", json={"name": "x", "path": "相对路径"}), 422, "PATH_INVALID")
         self.assertEqual([path.name for path in place.iterdir()], ["重要.txt"])
 
     def test_removing_keeps_the_files_and_it_can_come_back(self):

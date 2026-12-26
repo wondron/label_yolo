@@ -1,4 +1,4 @@
-"""每个请求都要过的两道：给一个追踪号；拒绝不是从本机页面发来的请求。"""
+"""每个请求都要过的两道：给一个追踪号；看这个请求该不该理。"""
 
 from __future__ import annotations
 
@@ -10,9 +10,15 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.session import COOKIE_NAME, SessionKeeper
+
 TRACE_HEADER = "X-Trace-Id"
 # 客户端给的追踪号会进响应头和日志：只收短的、无害的
 _TRACE_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+
+_LOCAL_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+# 没登录也能用的：问要不要登录、登录本身、监控看服务活没活着
+_OPEN_PATHS = frozenset({"/api/session", "/api/login", "/api/health"})
 
 
 def trace_id_of(request: Request) -> str:
@@ -41,35 +47,45 @@ class TraceIdMiddleware:
         await self.app(scope, receive, send_with_trace_id)
 
 
-class LocalOnlyMiddleware:
-    """服务没有登录，靠这里挡住别的网站。
+class GuardMiddleware:
+    """不该理的请求：
 
-    用户打开的任何网页都能让浏览器往 127.0.0.1 发请求：看 Origin 就知道请求是哪个页面发的；看 Host 能挡住把
-    自己的域名解析到 127.0.0.1 的网站。
+    - 别的网站的页面发来的。用户打开的任何网页都能让浏览器往这里发请求，看 Origin 是不是自己的页面就知道。
+    - 设了密码、但还没登录的。
+    - 没设密码、只给本机用时，用别的名字找来的：有的网站会把自己的域名解析到 127.0.0.1。
     """
 
-    def __init__(self, app: ASGIApp, allowed_hosts: tuple[str, ...]) -> None:
+    def __init__(self, app: ASGIApp, *, sessions: SessionKeeper, local_only: bool) -> None:
         self.app = app
-        self._allowed = frozenset(allowed_hosts)
+        self._sessions = sessions
+        self._check_host = local_only and not sessions.required
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and "*" not in self._allowed:
-            headers = Headers(scope=scope)
-            origin = headers.get("origin")
-            allowed = self._knows(f"//{headers.get('host', '')}") and (origin is None or self._knows(origin))
-            if not allowed:
-                from app.core.exceptions import error_response  # 它要用到本模块
+        refused = self._refuse(Request(scope)) if scope["type"] == "http" else None
+        if refused is None:
+            await self.app(scope, receive, send)
+            return
+        from app.core.exceptions import error_response  # 它要用到本模块
 
-                response = error_response(
-                    Request(scope), "FORBIDDEN",
-                    "不接受从这个地址来的请求。要用别的地址打开，请在 config.yaml 的 allowed_hosts 里加上它", 403,
-                )
-                await response(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
+        await error_response(Request(scope), *refused)(scope, receive, send)
 
-    def _knows(self, address: str) -> bool:
-        try:
-            return (urlsplit(address).hostname or "") in self._allowed
-        except ValueError:  # 不成样子的地址
-            return False
+    def _refuse(self, request: Request) -> tuple[str, str, int] | None:
+        host = request.headers.get("host", "")
+        origin = request.headers.get("origin")
+        if origin is not None and _split(origin)[1] != host.lower():
+            return "FORBIDDEN", "不接受别的网站发来的请求。如果前面有 nginx，要让它把 Host 原样传过来", 403
+        if self._check_host and _split(f"//{host}")[0] not in _LOCAL_NAMES:
+            return "FORBIDDEN", "现在只能在这台机器上用 localhost 打开。要给别的机器用，请看 README 的「部署到服务器」", 403
+        path = request.url.path
+        if path.startswith("/api/") and path not in _OPEN_PATHS and not self._sessions.valid(request.cookies.get(COOKIE_NAME)):
+            return "LOGIN_REQUIRED", "请先登录", 401
+        return None
+
+
+def _split(address: str) -> tuple[str, str]:
+    """(主机名, 主机名和端口)；不成样子的地址是两个空字符串。"""
+    try:
+        parts = urlsplit(address)
+        return parts.hostname or "", parts.netloc.lower()
+    except ValueError:
+        return "", ""

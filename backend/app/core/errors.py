@@ -12,6 +12,8 @@ from __future__ import annotations
 ERROR_STATUS: dict[str, int] = {
     # 通用
     "BAD_REQUEST": 400,
+    "LOGIN_REQUIRED": 401,
+    "PASSWORD_WRONG": 401,
     "FORBIDDEN": 403,
     "NOT_FOUND": 404,
     "METHOD_NOT_ALLOWED": 405,
@@ -23,6 +25,9 @@ ERROR_STATUS: dict[str, int] = {
     "PROJECT_UNAVAILABLE": 503,
     "PROJECT_INVALID": 422,
     "PROJECT_PATH_INVALID": 422,
+    # 服务器上的路径
+    "PATH_INVALID": 422,
+    "PATH_NOT_ALLOWED": 403,
     # 类别
     "CLASS_NOT_FOUND": 404,
     "CLASS_NAME_EXISTS": 409,

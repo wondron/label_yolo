@@ -10,6 +10,10 @@ VERSION = "0.1.0"
 # backend/ 目录：配置里的相对路径都从这里算，和从哪个目录启动无关
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 CONFIG_FILE = BACKEND_DIR / "config" / "config.yaml"
+# 只属于这台机器的设置（端口、密码、数据放哪儿），盖过上面那份；不进 git
+LOCAL_CONFIG_FILE = BACKEND_DIR / "config" / "config.local.yaml"
+# 密码也可以用环境变量给，盖过配置文件：用 Docker 时不用把它写进文件
+PASSWORD_VARIABLE = "LABEL_YOLO_PASSWORD"
 OUTPUT_DIR = BACKEND_DIR / "output"
 # 前端构建好以后由后端一起提供，只开一个进程就能用
 FRONTEND_DIST = BACKEND_DIR.parent / "frontend" / "dist"
@@ -22,7 +26,10 @@ CONFIDENCE_MAX = 0.99
 
 CLASS_NAME_MAX = 64
 PROJECT_NAME_MAX = 60
+PASSWORD_MIN = 6
 BATCH_NAME_MAX = 120
+# 批次和图片的名字会成为文件路径的一部分：只许有字母（任何文字）、数字、_ 和 -，所以绝不会跑到项目外面去
+KEY_PATTERN = r"^[\w-]{1,120}$"
 
 # 列表缩略图的长边（像素）和 JPEG 质量
 THUMB_LONG_SIDE = 320

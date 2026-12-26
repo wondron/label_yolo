@@ -9,7 +9,8 @@ from app.schemas.images import BoxItem, Key
 
 Confidence = Annotated[float, Field(ge=CONFIDENCE_MIN, le=CONFIDENCE_MAX, allow_inf_nan=False)]
 ClassMap = Annotated[
-    dict[str, Annotated[int, Field(ge=0)]], Field(max_length=2000, description="模型的类别名 -> 项目的类别编号")
+    dict[str, Annotated[int, Field(ge=0)] | None],
+    Field(max_length=2000, description="模型的类别名 -> 项目的类别编号。null 是不要，没写的按同名对上"),
 ]
 
 
@@ -24,24 +25,21 @@ class ModelItem(BaseModel):
 class ChoicesItem(BaseModel):
     model: str | None
     confidence: float
-    class_map: dict[str, int]
+    class_map: dict[str, int | None]
 
 
 class AutoLabelResponse(BaseModel):
     models: list[ModelItem]
-    choices: ChoicesItem = Field(description="上次选的")
+    choices: ChoicesItem = Field(description="选的是什么；还没选过时，模型是最近放进来的那个")
 
 
-class DetectRequest(BaseModel):
+class ChoicesRequest(BaseModel):
     model: Key
     confidence: Confidence
     class_map: ClassMap = Field(default_factory=dict)
 
 
-class StartAutoLabelRequest(BaseModel):
-    model: Key
-    confidence: Confidence
-    class_map: ClassMap = Field(min_length=1)
+class StartAutoLabelRequest(ChoicesRequest):
     batches: list[Key] = Field(min_length=1, max_length=10_000)
 
 

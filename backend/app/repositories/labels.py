@@ -143,7 +143,11 @@ class LabelsRepository:
         with project.lock:
             label, skipped = self._read_files(label_path, skip_path)
             if _version(label, skipped) != version:
-                raise AppError("ANNOTATION_CONFLICT", "这张图的标注已经在别的窗口或工具里改过了，请重新加载后再改")
+                # 上一次其实写成了，只是断网没收到回应，又来存一遍：已经是要的样子，不算冲突
+                wanted = format_label(boxes) if status is ImageStatus.DONE or boxes else None
+                same = (label, skipped) == (wanted, status is ImageStatus.SKIPPED)
+                if not same or status not in (ImageStatus.DONE, ImageStatus.SKIPPED):
+                    raise AppError("ANNOTATION_CONFLICT", "这张图的标注已经在别的窗口或工具里改过了，请重新加载后再改")
             label_path.parent.mkdir(exist_ok=True)
             # 跳过标记最先写、最后删：写到一半停了，跳过的图片也绝不会混进数据集
             if status is ImageStatus.SKIPPED:
@@ -203,9 +207,9 @@ class LabelsRepository:
         try:
             with os.scandir(project.labels_dir / key) as entries:
                 for entry in entries:
-                    stem, suffix = os.path.splitext(entry.name)
-                    if suffix in found:
-                        found[suffix][stem] = entry
+                    stem, dot, suffix = entry.name.rpartition(".")
+                    if dot + suffix in found:
+                        found[dot + suffix][stem] = entry
         except FileNotFoundError:
             return {}
         labels, skipped, suggested = found[".txt"], found[".skip"], found[".auto"]

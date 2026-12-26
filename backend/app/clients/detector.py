@@ -109,7 +109,7 @@ def _runtime() -> Any:
     except ImportError as exc:
         raise AppError(
             "MODEL_RUNTIME_MISSING",
-            "后端环境里没有 onnxruntime。运行 pip install onnxruntime-gpu（没有 NVIDIA 显卡就装 onnxruntime），再重启后端",
+            "后端环境里没有 onnxruntime。运行 pip install onnxruntime（有 NVIDIA 显卡就装 onnxruntime-gpu[cuda,cudnn]），再重启后端",
         ) from exc
     return onnxruntime
 
@@ -149,6 +149,8 @@ class OnnxDetector:
     def __init__(self, path: Path, *, use_gpu: bool, device_id: int) -> None:
         providers: list[Any] = ["CPUExecutionProvider"]
         if use_gpu and "CUDAExecutionProvider" in _runtime().get_available_providers():
+            if hasattr(_runtime(), "preload_dlls"):  # 1.21 起：pip 装的 CUDA 库不在系统找库的路径里，要先加载
+                _runtime().preload_dlls()
             providers.insert(0, ("CUDAExecutionProvider", {"device_id": device_id}))  # 启动不了时它自己改用 CPU
         self._session = _open(path, providers, optimize=True)
         self.names = _class_names(self._session)

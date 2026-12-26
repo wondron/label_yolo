@@ -24,34 +24,28 @@ from app.schemas.images import (
     VideoItem,
 )
 from app.schemas.jobs import JobItem, job_item
-from app.schemas.projects import CountsItem
-from app.services.catalog import BatchView, Counts
 from app.services.uploads import receive_bytes
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["batches"])
 
 
-def _item(view: BatchView) -> BatchItem:
-    record = asdict(view.record)
-    video = record.pop("video")
-    return BatchItem(
-        **record, counts=CountsItem(**asdict(view.counts)), cover=view.cover,
-        video=video and VideoItem(**{name: video[name] for name in VideoItem.model_fields}),
-    )
+def _item(record: BatchRecord) -> BatchItem:
+    values = asdict(record)
+    video = values.pop("video")
+    return BatchItem(**values, video=video and VideoItem(**{name: video[name] for name in VideoItem.model_fields}))
 
 
-def _empty(record: BatchRecord) -> BatchItem:
-    return _item(BatchView(record, Counts(), None))
-
-
-@router.get("/batches", response_model=BatchListResponse, summary="全部批次和各自的进度", responses=errors(404, 503))
+@router.get(
+    "/batches", response_model=BatchListResponse, summary="全部批次，先进来的在前",
+    description="每批有多少张、标到哪一步，从图片列表里数。", responses=errors(404, 503),
+)
 def list_batches(state: StateDep, project: ProjectDep) -> BatchListResponse:
-    return BatchListResponse(batches=[_item(view) for view in state.catalog.batches(project)])
+    return BatchListResponse(batches=[_item(record) for record in state.batches.list(project)])
 
 
 @router.post("/batches", response_model=BatchItem, status_code=201, summary="建一批，用来放上传的图片")
 def create_batch(state: StateDep, project: ProjectDep, body: BatchNameRequest) -> BatchItem:
-    return _empty(state.import_images.create_batch(project, body.name))
+    return _item(state.import_images.create_batch(project, body.name))
 
 
 @router.patch("/batches/{key}", status_code=204, summary="改批次的名字", responses=errors(404))

@@ -6,6 +6,7 @@ import logging
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from app.core.enums import ImageStatus
 from app.repositories.batches import BatchesRepository, BatchRecord
@@ -19,40 +20,21 @@ logger = logging.getLogger("catalog")
 _PENDING = LabelState(ImageStatus.PENDING, False)
 
 
-@dataclass(slots=True)
-class Counts:
-    total: int = 0
-    pending: int = 0
-    suggested: int = 0
-    done: int = 0
-    skipped: int = 0
-
-
 @dataclass(frozen=True, slots=True)
-class ImageEntry:
+class Counts:
+    total: int
+    pending: int
+    suggested: int
+    done: int
+    skipped: int
+
+
+class ImageEntry(NamedTuple):  # 几万个，比 dataclass 省一半时间
     batch: str
     name: str
     status: ImageStatus
     has_boxes: bool
     class_ids: tuple[int, ...] | None  # 用到了哪些类别，不重复；没让读就是 None
-
-
-@dataclass(frozen=True, slots=True)
-class BatchView:
-    record: BatchRecord
-    counts: Counts
-    cover: str | None  # 封面用哪张图
-
-
-def _count(states: Iterable[LabelState]) -> Counts:
-    tally = Counter(state.status for state in states)
-    return Counts(
-        total=tally.total(),
-        pending=tally[ImageStatus.PENDING],
-        suggested=tally[ImageStatus.SUGGESTED],
-        done=tally[ImageStatus.DONE],
-        skipped=tally[ImageStatus.SKIPPED],
-    )
 
 
 class Catalog:
@@ -70,21 +52,24 @@ class Catalog:
         """全部图片，先进来的批次在前。"""
         entries = []
         for record in self._batches.list(project):
-            for name, state in self._states(project, record.key, classes=classes):
+            states = self._labels.scan(project, record.key, classes=classes)
+            for name in self._images.list(project, record.key):
+                state = states.get(name, _PENDING)
                 ids = None if not classes else tuple(sorted(set(state.class_ids or ())))
                 entries.append(ImageEntry(record.key, name, state.status, state.has_boxes, ids))
         return entries
 
-    def batches(self, project: Project) -> list[BatchView]:
-        views = []
-        for record in self._batches.list(project):
-            states = self._states(project, record.key)
-            views.append(BatchView(record, _count(state for _, state in states), states[0][0] if states else None))
-        return views
-
     def counts(self, project: Project) -> Counts:
-        return _count(
-            state for record in self._batches.list(project) for _, state in self._states(project, record.key)
+        tally: Counter[ImageStatus] = Counter()
+        for record in self._batches.list(project):
+            states = self._labels.scan(project, record.key)
+            tally.update(states.get(name, _PENDING).status for name in self._images.names(project, record.key))
+        return Counts(
+            total=tally.total(),
+            pending=tally[ImageStatus.PENDING],
+            suggested=tally[ImageStatus.SUGGESTED],
+            done=tally[ImageStatus.DONE],
+            skipped=tally[ImageStatus.SKIPPED],
         )
 
     def class_boxes(self, project: Project) -> tuple[Counter[int], Counter[int]]:
@@ -95,10 +80,6 @@ class Catalog:
             for state in self._labels.scan(project, record.key, classes=True).values():
                 (done if state.status is ImageStatus.DONE else others).update(state.class_ids or ())
         return done, others
-
-    def _states(self, project: Project, key: str, *, classes: bool = False) -> list[tuple[str, LabelState]]:
-        states = self._labels.scan(project, key, classes=classes)
-        return [(name, states.get(name, _PENDING)) for name in self._images.list(project, key)]
 
     # -- 删 --------------------------------------------------------------------------------
 

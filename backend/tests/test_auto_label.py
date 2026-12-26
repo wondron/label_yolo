@@ -79,6 +79,33 @@ class AutoLabelTest(AppCase):
         chosen = {"model": "best", "confidence": 0.5, "class_map": {"人": 1}}
         self.assertEqual(self.ok(self.client.post(url, json=chosen))["boxes"][0]["class_id"], 1)
 
+    def test_choosing_is_enough_to_be_remembered(self):
+        """在自动标注页选好就算数，不用真的开始标：标注页按 A 用的也是它。"""
+        self.add_model(names={0: "red", 1: "人", 2: "blue"})
+        body = {"model": "best", "confidence": 0.3, "class_map": {"red": 1, "blue": None}}
+        self.ok(self.client.put(f"{self.url}/auto-label", json=body), 204)
+        self.assertEqual(self.ok(self.client.get(f"{self.url}/auto-label"))["choices"], body)
+        self.assertEqual(self.statuses(), ["pending"] * 3)
+        self.fails(self.client.put(f"{self.url}/auto-label", json=body | {"class_map": {"red": 9}}), 404, "CLASS_NOT_FOUND")
+        self.fails(self.client.put(f"{self.url}/auto-label", json=body | {"model": "没有"}), 404, "MODEL_NOT_FOUND")
+
+    def test_unwanted_classes_stay_out_even_with_the_same_name(self):
+        self.add_model(names={0: "人", 1: "green", 2: "blue"})
+        self.fails(self.client.post(
+            f"{self.url}/images/{self.key}/{self.names[0]}/detect",
+            json={"model": "best", "confidence": 0.5, "class_map": {"人": None}},
+        ), 422, "CLASSES_NOT_MAPPED")
+        self.finish(self.ok(self.run_model(class_map={"green": 1}), 202))  # 没写的「人」按同名对上
+        self.assertEqual(self.annotation(self.key, self.names[0])["boxes"][0]["class_id"], 0)
+
+    def test_a_class_removed_outside_is_not_offered_again(self):
+        self.add_model()
+        self.ok(self.client.put(f"{self.url}/auto-label", json={"model": "best", "confidence": 0.5, "class_map": {"red": 1}}), 204)
+        (self.root / "classes.txt").write_text("人\n", "utf-8")  # 用别的工具改的，选过的对应还写着它
+        choices = self.ok(self.client.get(f"{self.url}/auto-label"))["choices"]
+        self.assertEqual(choices["class_map"], {})
+        self.ok(self.client.put(f"{self.url}/auto-label", json=choices), 204)
+
     def test_the_last_choice_is_remembered(self):
         self.add_model()
         self.finish(self.ok(self.run_model(confidence=0.4), 202))

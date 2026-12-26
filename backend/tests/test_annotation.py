@@ -40,6 +40,15 @@ class AnnotationTest(AppCase):
         self.fails(self.save(self.key, self.name, [box(1)], version=old), 409, "ANNOTATION_CONFLICT")
         self.assertEqual(self.annotation(self.key, self.name)["boxes"][0]["class_id"], 0)
 
+    def test_saving_the_same_again_is_not_a_conflict(self):
+        """上一次写成了，回应却在断网时丢了：页面会拿着旧的版本再存一遍。"""
+        for boxes, status in (([box(0)], "done"), ([box(0)], "skipped"), ([], "skipped"), ([], "done")):
+            with self.subTest(status=status, boxes=len(boxes)):
+                old = self.annotation(self.key, self.name)["version"]
+                first = self.ok(self.save(self.key, self.name, boxes, status, version=old))
+                again = self.ok(self.save(self.key, self.name, boxes, status, version=old))
+                self.assertEqual((again["version"], again["status"]), (first["version"], status))
+
     def test_a_label_changed_by_another_tool(self):
         version = self.ok(self.save(self.key, self.name, [box()]))["version"]
         self.label.write_text("1 0.5 0.5 0.1 0.1\n", "utf-8")

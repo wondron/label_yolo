@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import logging
 import tempfile
@@ -56,6 +57,8 @@ class AppCase(unittest.TestCase):
     """self.client 连着一个真的应用；self.project 是新建好的项目，有「人」「人头」两个类别。"""
 
     imports = ImportSettings()
+    server = ServerSettings()
+    roots: tuple[str, ...] | None = None  # 能用临时目录里的哪些文件夹；None 是不限
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory(prefix="标注 test ", ignore_cleanup_errors=True)  # 故意有中文和空格
@@ -68,8 +71,11 @@ class AppCase(unittest.TestCase):
 
     def start(self) -> TestClient:
         settings = Settings(
-            server=ServerSettings(frontend_dist=self.temp / "没有前端"),
-            storage=StorageSettings(data_dir=self.temp / "数据", registry_file=self.temp / "output" / "projects.json"),
+            server=dataclasses.replace(self.server, frontend_dist=self.temp / "没有前端"),
+            storage=StorageSettings(
+                data_dir=self.temp / "数据",
+                allowed_roots=None if self.roots is None else tuple(self.temp / root for root in self.roots),
+            ),
             imports=self.imports,
             model=ModelSettings(use_gpu=False),
             logging=LoggingSettings(save_to_file=False),
