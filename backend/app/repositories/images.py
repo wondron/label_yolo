@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
-from app.clients.image_codec import decode_image, make_thumbnail
+from app.clients.image_codec import decode_image, make_thumbnail, read_size
 from app.core.constants import IMAGE_SUFFIXES, KEY_PATTERN
 from app.core.errors import AppError
-from app.repositories.files import atomic_write, read_file, remove_file
+from app.repositories.files import atomic_write, open_file, read_file, remove_file
 from app.repositories.naming import natural_key, slugify
 from app.repositories.projects import Project
 
@@ -69,6 +70,40 @@ class ImagesRepository:
             return None if found is None else decode_image(read_file(found))
         except FileNotFoundError:
             return None
+
+    def sizes(self, project: Project, key: str, names: set[str]) -> dict[str, tuple[int, int]]:
+        """这批里这几张图的 (宽, 高)，读不出来的不在里面。只读文件头，没变过的不会重读。"""
+        wanted = {}
+        try:
+            with os.scandir(project.images_dir / key) as entries:
+                for entry in entries:
+                    stem, dot, suffix = entry.name.rpartition(".")
+                    if dot + suffix in _STORED_SUFFIXES and stem in names:
+                        wanted[stem] = entry
+        except FileNotFoundError:
+            pass
+        # 几张一起读：Windows 的杀毒在新文件第一次打开时要扫一遍，一张张来的话，几千张要等一分钟
+        with ThreadPoolExecutor(8) as pool:
+            sizes = zip(wanted, pool.map(lambda entry: self._cached_size(project, entry), wanted.values()))
+            return {stem: size for stem, size in sizes if size is not None}
+
+    @staticmethod
+    def _cached_size(project: Project, entry: os.DirEntry[str]) -> tuple[int, int] | None:
+        path = Path(entry.path)
+        try:
+            stat = entry.stat()
+            cached = project.size_cache.get(entry.path)
+            if cached is not None and cached[:2] == (stat.st_mtime_ns, stat.st_size):
+                return cached[2]
+            with open_file(path) as file:
+                size = read_size(file)
+            if size is None:  # 文件头看不懂，不一定解不出来
+                image = decode_image(read_file(path))
+                size = None if image is None else (image.shape[1], image.shape[0])
+        except FileNotFoundError:  # 列目录之后被删掉了
+            return None
+        project.size_cache[entry.path] = (stat.st_mtime_ns, stat.st_size, size)
+        return size
 
     def add(self, project: Project, key: str, name: str, suffix: str, data: bytes) -> None:
         directory = project.images_dir / key

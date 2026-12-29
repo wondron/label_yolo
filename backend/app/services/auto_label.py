@@ -1,6 +1,7 @@
 """让模型先标一遍，人来确认。
 
 模型找到的框是「待确认」（ImageStatus.SUGGESTED）：人确认、改过或者不要，这张图才算标好。人已经标过、跳过的图片永远不动。
+项目里有训练好的分类器时，模型的框再由它重新定一次类别，见 app.services.box_classifiers。
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from collections import Counter
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -24,6 +26,7 @@ from app.repositories.images import ImagesRepository
 from app.repositories.labels import Box, LabelsRepository
 from app.repositories.models import ModelFile, ModelsRepository
 from app.repositories.projects import Project
+from app.services.box_classifiers import BoxClassifiers, BoxSorter
 from app.services.uploads import Upload, receive_file
 from app.workers.jobs import Job, JobManager
 
@@ -104,7 +107,8 @@ class _LoadedModel:
 class AutoLabel:
     def __init__(
         self, batches: BatchesRepository, images: ImagesRepository, labels: LabelsRepository, classes: ClassesRepository,
-        models: ModelsRepository, choices: ChoicesRepository, jobs: JobManager, settings: ModelSettings,
+        models: ModelsRepository, choices: ChoicesRepository, box_classifiers: BoxClassifiers, jobs: JobManager,
+        settings: ModelSettings,
     ) -> None:
         self._batches = batches
         self._images = images
@@ -112,6 +116,7 @@ class AutoLabel:
         self._classes = classes
         self._models = models
         self._choices = choices
+        self._box_classifiers = box_classifiers
         self._jobs = jobs
         self._settings = settings
         self._loaded = _LoadedModel(settings)
@@ -218,15 +223,20 @@ class AutoLabel:
         # 局部变量：从这里返回时，模型和它占的显存一起还掉
         detector = OnnxDetector(file.path, use_gpu=self._settings.use_gpu, device_id=self._settings.device_id)
         classes = self._match(project, detector, class_map)
+        names = self._classes.list(project)
+        sorter = self._box_classifiers.sorter(project, set(classes.values()))
         job.note = f"用 {detector.device} 运行"
         labelled = boxes = 0
+        picked: Counter[int] = Counter()
         for key, name in images:
             job.check()
-            found = self._label(project, detector, confidence, classes, key, name)
+            found, found_picked = self._label(project, detector, confidence, classes, sorter, key, name)
             labelled += found > 0
             boxes += found
+            picked += found_picked
             job.done += 1
-        return f"看了 {len(images)} 张，在 {labelled} 张里标出 {boxes} 个框，等你确认"
+        sorted_out = "".join(f"，分类器挑出 {picked[class_id]} 个「{names[class_id]}」" for class_id in sorter.picked_classes)
+        return f"看了 {len(images)} 张，在 {labelled} 张里标出 {boxes} 个框{sorted_out}，等你确认"
 
     def _match(self, project: Project, detector: OnnxDetector, chosen: Mapping[str, int | None]) -> dict[int, int]:
         classes = match_classes(detector.names, chosen, self._classes.list(project))
@@ -235,18 +245,20 @@ class AutoLabel:
         return classes
 
     def _label(
-        self, project: Project, detector: OnnxDetector, confidence: float, classes: Mapping[int, int], key: str, name: str
-    ) -> int:
-        """返回标了几个框。模型在算的时候不占着锁，人照常能保存。"""
+        self, project: Project, detector: OnnxDetector, confidence: float, classes: Mapping[int, int], sorter: BoxSorter,
+        key: str, name: str,
+    ) -> tuple[int, Counter[int]]:
+        """返回标了几个框、分类器挑出来的各几个。模型在算的时候不占着锁，人照常能保存。"""
         image = self._images.read(project, key, name)
         if image is None:
             logger.warning("%s/%s 不在了或者坏了，跳过", key, name)
-            return 0
-        boxes = [Box(**asdict(found)) for found in detector.detect(image, confidence, classes)]
+            return 0, Counter()
+        found, picked = sorter.sort(image, detector.detect(image, confidence, classes))
+        boxes = [Box(**asdict(detection)) for detection in found]
         with project.lock:
-            if max(classes.values()) >= len(self._classes.list(project)):
+            if max(sorter.class_ids.union(classes.values())) >= len(self._classes.list(project)):
                 raise AppError("CLASS_NOT_FOUND", "标到一半有类别被删除了，已经停下；请重新选择类别对应再开始")
-            return len(boxes) if self._labels.suggest(project, key, name, boxes) else 0
+            return (len(boxes), picked) if self._labels.suggest(project, key, name, boxes) else (0, Counter())
 
     # -- 标一张 ----------------------------------------------------------------------------
 
@@ -260,8 +272,11 @@ class AutoLabel:
         if image is None:
             raise AppError("IMAGE_UNREADABLE", "这张图片读不出来，文件可能已经损坏")
         with self._loaded.use(file.path) as detector:
-            found = detector.detect(image, confidence, self._match(project, detector, class_map))
-            return DetectedImage(detector.device, [Box(**asdict(detection)) for detection in found])
+            classes = self._match(project, detector, class_map)
+            found = detector.detect(image, confidence, classes)
+            device = detector.device
+        found, _ = self._box_classifiers.sorter(project, set(classes.values())).sort(image, found)
+        return DetectedImage(device, [Box(**asdict(detection)) for detection in found])
 
     # -- 成批确认、清掉 --------------------------------------------------------------------
 

@@ -53,6 +53,7 @@ test('画框、改类别、撤销，自动存好，刷新后还在', async ({ pa
 })
 
 test('模型先标一遍，人确认过的才导出', async ({ page }, info) => {
+  test.slow()
   const id = await openProject(page, '模型', ['head', 'human'])
   await uploadFolder(page, imageFolder(info, '照片', 4), 4)
   await page.getByRole('link', { name: '自动标注' }).click()
@@ -75,7 +76,8 @@ test('模型先标一遍，人确认过的才导出', async ({ page }, info) => 
   await expect(page.getByLabel('模型的「blue」对应')).toHaveValue('2')
 
   await page.getByRole('button', { name: '开始标 4 张' }).click()
-  await expect(page.getByText('自动标注完成：看了 4 张，在 4 张里标出 4 个框，等你确认')).toBeVisible()
+  // 一次只跑一个模型：可能排在别的测试训练的分类器后面
+  await expect(page.getByText('自动标注完成：看了 4 张，在 4 张里标出 4 个框，等你确认')).toBeVisible({ timeout: 60_000 })
 
   await page.getByRole('button', { name: '一张张看' }).click()
   await expect(page.locator('.canvas-label')).toContainText('human')

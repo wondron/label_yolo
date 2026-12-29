@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Counts } from '../entities/types'
 import { formatCount, percent } from './format'
 import { CircleAlert, Info, X, type Icon } from './icons'
@@ -17,12 +17,16 @@ export function Panel({ title, side, className = '', children }: {
   </section>
 }
 
-export function Banner({ kind, children, onDismiss }: {
+export function Banner({ kind, children, reveal = false, onDismiss }: {
   kind: 'error' | 'info'
   children: ReactNode
+  /** 出现时滚到看得见的地方。放在页面最上面的要：手机上按钮在最底下，不然只看到按下去没反应。 */
+  reveal?: boolean
   onDismiss?: () => void
 }) {
-  return <div className={`banner banner-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (reveal) ref.current?.scrollIntoView({ block: 'nearest' }) }, [reveal, children])
+  return <div ref={ref} className={`banner banner-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>
     <CircleAlert /><div>{children}</div>
     {onDismiss && <button type="button" className="icon-button" aria-label="知道了" onClick={onDismiss}><X /></button>}
   </div>
@@ -69,29 +73,32 @@ export function Progress({ value, label }: { /** 0 到 1；null 是还不知道�
 }
 
 /** 能拖也能直接填的数字。正在填的时候不说错，填完离开了还不对才说。 */
-export function NumberField({ label, unit, text, min, max, step, note, onChange }: {
+export function NumberField({ label, unit, text, min, max, step, integer = false, note, onChange }: {
   label: string
   unit?: string
   /** 输入框里现在的字，可能还没填完。 */
   text: string
   min: number
   max: number
-  step: number
+  /** 拖一格是多少。范围太大、拖不准的不写，就只能填。 */
+  step?: number
+  /** 只能是整数。 */
+  integer?: boolean
   note: string
   onChange: (text: string) => void
 }) {
   const id = useId()
   const [editing, setEditing] = useState(false)
-  const valid = text.trim() !== '' && Number(text) >= min && Number(text) <= max
+  const valid = text.trim() !== '' && Number(text) >= min && Number(text) <= max && (!integer || Number.isInteger(Number(text)))
   const wrong = !valid && !editing
   return <div className="number-field">
     <div className="number-head">
       <label htmlFor={id}>{label}</label>
-      <input id={id} type="text" inputMode="decimal" autoComplete="off" value={text} aria-invalid={wrong} aria-describedby={`${id}-note`}
+      <input id={id} type="text" inputMode={integer ? 'numeric' : 'decimal'} autoComplete="off" value={text} aria-invalid={wrong} aria-describedby={`${id}-note`}
         onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={event => onChange(event.target.value)} />
       {unit && <span aria-hidden="true">{unit}</span>}
     </div>
-    <input type="range" min={min} max={max} step={step} value={valid ? Number(text) : min} aria-label={`${label}（拖动）`} onChange={event => onChange(event.target.value)} />
-    <p id={`${id}-note`} className={wrong ? 'is-error' : 'muted'}>{wrong ? `要在 ${min} 到 ${max} 之间` : note}</p>
+    {step !== undefined && <input type="range" min={min} max={max} step={step} value={valid ? Number(text) : min} aria-label={`${label}（拖动）`} onChange={event => onChange(event.target.value)} />}
+    <p id={`${id}-note`} className={wrong ? 'is-error' : 'muted'}>{wrong ? `要${integer ? '填' : '在'} ${min} 到 ${max} ${integer ? '的整数' : '之间'}` : note}</p>
   </div>
 }

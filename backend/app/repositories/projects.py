@@ -9,6 +9,7 @@
     labels/<批次>/<图片>.auto       模型标的、还没人确认的框
     models/<模型>.onnx              自动标注用的模型
     auto_label.json                 上次自动标注选了什么
+    classifiers/                    分类器：把一个类别的框分成两类
     exports/<名字>/                 导出的数据集
     .cache/                         上传中的文件和缩略图，没有任务在跑时可以删
 
@@ -65,13 +66,16 @@ class Project:
         self.images_dir = root / "images"
         self.labels_dir = root / "labels"
         self.models_dir = root / "models"
+        self.classifiers_dir = root / "classifiers"
         self.exports_dir = root / "exports"
         self.uploads_dir = root / ".cache" / "uploads"
         self.thumbs_dir = root / ".cache" / "thumbs"
         # 「读出来、检查、再写回去」要一口气做完：标注文件、类别和批次都用这一把锁
         self.lock = threading.RLock()
-        # 内存里的两份记录，都能从文件重新得到。标注文件 -> (修改时间, 大小, 每个框的类别)
+        # 内存里的几份记录，都能从文件重新得到。标注文件 -> (修改时间, 大小, 每个框的类别)
         self.label_cache: dict[str, tuple[int, int, tuple[int, ...]]] = {}
+        # 图片文件 -> (修改时间, 大小, 图片的宽高)；宽高是 None 表示读不出来
+        self.size_cache: dict[str, tuple[int, int, tuple[int, int] | None]] = {}
         # 图片内容的指纹 -> 「批次/图片」，用来认出重复的图片；None 表示还没读
         self.image_hashes: dict[str, str] | None = None
 
@@ -82,8 +86,8 @@ class Project:
     def prepare(self) -> None:
         """建好各个文件夹，确认能写，清掉上次没做完留下的东西。"""
         for directory in (
-            self.batches_dir, self.images_dir, self.labels_dir, self.models_dir, self.exports_dir,
-            self.uploads_dir, self.thumbs_dir,
+            self.batches_dir, self.images_dir, self.labels_dir, self.models_dir, self.classifiers_dir,
+            self.exports_dir, self.uploads_dir, self.thumbs_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
         probe = self.uploads_dir / f"{uuid.uuid4().hex}.probe"

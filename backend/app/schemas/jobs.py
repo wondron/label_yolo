@@ -11,6 +11,7 @@ class JobItem(BaseModel):
     kind: JobKind
     title: str = Field(description="在做什么：抽帧、自动标注……")
     subject: str = Field(description="对谁做：视频名、模型名……")
+    target: str | None = Field(description="训练分类器时是分类器的名字，别的任务是 null")
     batches: list[str]
     status: JobStatus
     done: int
@@ -28,6 +29,7 @@ class JobListResponse(BaseModel):
 def job_item(job: Job) -> JobItem:
     status = job.status  # 先读：读的过程中做完的，下一次再看到做完
     return JobItem(
-        id=job.id, kind=job.kind, title=job.title, subject=job.subject, batches=sorted(job.batches), status=status,
-        done=job.done, total=job.total, note=job.note, result=job.result, error=job.error, created_at=job.created_at,
+        id=job.id, kind=job.kind, title=job.title, subject=job.subject, target=job.target, batches=sorted(job.batches),
+        status=status, done=job.done, total=job.total, note=job.note, result=job.result, error=job.error,
+        created_at=job.created_at,
     )

@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addClasses, deleteModel, getAutoLabel, saveChoices, settleSuggestions, startAutoLabel, uploadModel } from '../../entities/api'
-import { classColor } from '../../entities/classes'
+import { classColor, className } from '../../entities/classes'
+import { unlabelledClasses, workingClassifiers } from '../../entities/classifiers'
 import { isActive, type AutoLabelChoices, type Batch, type Model } from '../../entities/types'
 import { errorMessage, isAbort } from '../../shared/api'
 import { ConfirmDialog } from '../../shared/dialog'
 import { formatBytes, formatCount, formatTime } from '../../shared/format'
 import { LoaderCircle, Trash2, Upload, WandSparkles } from '../../shared/icons'
-import { useRoute } from '../../shared/route'
+import { formatRoute, useRoute } from '../../shared/route'
 import { TipButton } from '../../shared/tip'
 import { useToast } from '../../shared/toast'
 import { Banner, Empty, Note, NumberField, Panel, Progress } from '../../shared/ui'
 import { BatchPicker } from '../workspace/BatchPicker'
+import { useClassifiers } from '../workspace/useClassifiers'
 import { useProject } from '../workspace/useProject'
 import { matchClasses } from './mapping'
 
@@ -18,6 +20,7 @@ const isConfidence = (value: number) => value >= 0.01 && value <= 0.99
 
 export function AutoLabelPage() {
   const { project, classes, batches, images, jobs, watch, refresh, setClasses } = useProject()
+  const { classifiers, failed } = useClassifiers()
   const [, navigate] = useRoute()
   const toast = useToast()
   const [models, setModels] = useState<Model[] | null>(null)
@@ -75,7 +78,8 @@ export function AutoLabelPage() {
   const targets = candidates.filter(batch => !skipped.has(batch.key))
   const validLevel = isConfidence(Number(confidence))
   const covered = new Set(Object.values(mapping).filter(id => id !== null))
-  const uncovered = classes.filter((_, id) => !covered.has(id))
+  const working = workingClassifiers(classifiers ?? [], covered)
+  const uncovered = classifiers || failed ? unlabelledClasses(classes, covered, working) : [] // 还没读到分类器时先不说：说了可能马上又要收回
   const total = targets.reduce((sum, batch) => sum + open(batch), 0)
 
   async function run(action: () => Promise<void>) {
@@ -108,7 +112,7 @@ export function AutoLabelPage() {
       : total === 0 ? '没有要标的图片' : null
 
   return <>
-    {error && <Banner kind="error" onDismiss={() => setError(null)}>{error}</Banner>}
+    {error ? <Banner kind="error" reveal onDismiss={() => setError(null)}>{error}</Banner> : failed && <Banner kind="error" reveal>{failed}</Banner>}
     <div className="columns">
       <div className="column">
         <BatchPicker title="标哪些图片" batches={candidates} skipped={skipped} onChange={setSkipped}
@@ -123,6 +127,25 @@ export function AutoLabelPage() {
           </span>}>
           <p className="panel-body muted">{batches.some(batch => batch.counts.total > 0) ? '没有要标的图片：都已经标过或跳过了。' : '还没有图片，先到「图片」页导入。'}</p>
         </BatchPicker>
+
+        <Panel title="用哪个模型" side={sending === null
+          ? <button type="button" className={`button button-small ${models?.length === 0 ? 'button-primary' : ''}`} onClick={() => file.current?.click()}><Upload />上传模型</button>
+          : <span className="muted">正在上传 {Math.floor(sending * 100)}%</span>}>
+          {sending !== null && <div className="panel-body"><Progress value={sending} label="模型上传进度" /></div>}
+          {models && models.length > 0 && <ul className="models">{models.map(entry => <li key={entry.name}>
+            <label className="check"><input type="radio" name="model" checked={entry.name === choices.model} disabled={entry.problem !== null} onChange={() => choose({ ...choices, model: entry.name })} />
+              <span><b>{entry.name}</b><small>{formatBytes(entry.size_bytes)}，{entry.classes.length} 类，{formatTime(entry.added_at)}</small>
+                {entry.problem && <small className="is-error">{entry.problem}</small>}</span></label>
+            <TipButton className="icon-button is-danger" label={`删除模型「${entry.name}」`} tip="删除" why={running?.subject === entry.name ? '正在用它标，做完才能删' : null} onClick={() => setDoomed(entry)}><Trash2 /></TipButton>
+          </li>)}</ul>}
+          {models?.length === 0 && <p className="panel-body">让训练过的模型先标一遍，你来确认和改错，比从头画快得多。</p>}
+          <input ref={file} type="file" accept=".onnx,.pt" hidden aria-label="模型文件" onChange={event => {
+            const selected = event.target.files?.[0]
+            event.target.value = ''
+            if (selected) void send(selected)
+          }} />
+          <p className="panel-foot muted">要 ultralytics 导出的 ONNX 检测模型：<code>yolo export model=best.pt format=onnx</code></p>
+        </Panel>
 
         <Panel title="类别对应" side={model && <span className="muted">选了「不要」的不标</span>}>
           {model ? <>
@@ -141,32 +164,17 @@ export function AutoLabelPage() {
             </table></div>
             {classes.length === 0 && <div className="panel-foot"><button type="button" className="button" disabled={busy}
               onClick={() => void run(async () => setClasses(await addClasses(project.id, model.classes)))}>项目还没有类别，照模型的加上</button></div>}
-            {covered.size > 0 && uncovered.length > 0 && <p className="panel-foot is-waiting">
+            {working.map(({ name, base_class, picked_class, min_side }) => <p key={name} className="panel-foot">
+              标成「{className(classes, base_class)}」或「{className(classes, picked_class)}」的框，短边不小于 {min_side} 像素的，会由分类器再分成这两类。
+              <a href={formatRoute({ projectId: project.id, tab: 'classifiers', image: null })}>去看分类器</a></p>)}
+            {covered.size > 0 && uncovered.length > 0 && <p className="panel-foot">
               模型不会标「{uncovered.slice(0, 5).join('」「')}」{uncovered.length > 5 && `等 ${uncovered.length} 类`}：上面没有哪一行选了{uncovered.length > 1 ? '它们' : '它'}。</p>}
           </> : <Empty icon={WandSparkles} title="先选一个模型"><p>模型认得哪些类别、各自对应项目的哪一类，选好模型以后在这里看。</p></Empty>}
         </Panel>
       </div>
 
-      <Panel title="模型">
+      <Panel title="开始标">
         <div className="panel-body">
-          {models && models.length > 0 && <ul className="models">{models.map(entry => <li key={entry.name}>
-            <label className="check"><input type="radio" name="model" checked={entry.name === choices.model} disabled={entry.problem !== null} onChange={() => choose({ ...choices, model: entry.name })} />
-              <span><b>{entry.name}</b><small>{formatBytes(entry.size_bytes)}，{entry.classes.length} 类，{formatTime(entry.added_at)}</small>
-                {entry.problem && <small className="is-error">{entry.problem}</small>}</span></label>
-            <TipButton className="icon-button is-danger" label={`删除模型「${entry.name}」`} tip="删除" why={running?.subject === entry.name ? '正在用它标，做完才能删' : null} onClick={() => setDoomed(entry)}><Trash2 /></TipButton>
-          </li>)}</ul>}
-          {models?.length === 0 && <p>让训练过的模型先标一遍，你来确认和改错，比从头画快得多。</p>}
-          {sending === null
-            ? <button type="button" className={`button ${models?.length === 0 ? 'button-primary' : ''}`} onClick={() => file.current?.click()}><Upload />上传模型</button>
-            : <div className="sending"><Progress value={sending} label="模型上传进度" /><span className="muted">正在上传 {Math.floor(sending * 100)}%</span></div>}
-          <input ref={file} type="file" accept=".onnx,.pt" hidden aria-label="模型文件" onChange={event => {
-            const selected = event.target.files?.[0]
-            event.target.value = ''
-            if (selected) void send(selected)
-          }} />
-          <p className="muted">要 ultralytics 导出的 ONNX 检测模型：<code>yolo export model=best.pt format=onnx</code></p>
-        </div>
-        <div className="panel-body is-next">
           <NumberField label="置信度" text={confidence} min={0.01} max={0.99} step={0.01} note="低于它的框不要。调低会多标出一些：漏的少，错的多。" onChange={level} />
           <button type="button" className="button button-primary" disabled={busy || Boolean(running) || hint !== null || !validLevel} onClick={() => void start()}>
             {running ? <><LoaderCircle className="spin" />正在标，{running.done} / {running.total}</> : <><WandSparkles />{total > 0 ? `开始标 ${formatCount(total)} 张` : '开始标'}</>}</button>

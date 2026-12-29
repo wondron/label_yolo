@@ -1,6 +1,7 @@
 """导出的是能直接训练的 YOLO 数据集，而且只有人确认过的。"""
 
 import io
+import json
 import unittest
 import zipfile
 
@@ -21,9 +22,27 @@ class ExportTest(AppCase):
         self.ok(self.save(self.key, self.names[4], [box()], "skipped"))
         # names[5] 没标
 
-    def export(self, split: str = "tail", ratio: float = 0.25, batches=None):
-        body = {"batches": batches or [self.key], "split": split, "val_ratio": ratio}
+    def export(self, split: str = "tail", ratio: float = 0.25, batches=None, **more):
+        body = {"batches": batches or [self.key], "split": split, "val_ratio": ratio, **more}
         return self.client.post(f"{self.url}/exports", json=body)
+
+    def exported(self, **more) -> dict:
+        """导出一次，看完里面有什么就删掉：名字精确到秒，留着的话下一次可能重名。"""
+        name = self.ok(self.export(**more), 202)["subject"]
+        self.finish(self.ok(self.client.get(f"{self.url}/jobs"))["jobs"][0])
+        folder = self.root / "exports" / name
+        seen = {
+            "listed": self.ok(self.client.get(f"{self.url}/exports"))["exports"][0],
+            "summary": json.loads((folder / "summary.json").read_text("utf-8")),
+            "data": yaml.safe_load((folder / "data.yaml").read_text("utf-8")),
+            "classes": (folder / "classes.txt").read_text("utf-8"),
+            "labels": {
+                path.stem: [line.split() for line in path.read_text("ascii").splitlines()]
+                for path in (folder / "labels").glob("*/*.txt")
+            },
+        }
+        self.ok(self.client.delete(f"{self.url}/exports/{name}"), 204)
+        return seen
 
     def test_a_complete_dataset(self):
         self.assertEqual(self.finish(self.ok(self.export(), 202)), "训练 3 张，验证 1 张")
@@ -41,6 +60,42 @@ class ExportTest(AppCase):
             self.assertEqual(sorted(path.stem for path in (folder / "labels" / subset).iterdir()), names)
         self.assertEqual((folder / "images" / "train" / f"{self.names[0]}.png").read_bytes(), picture(0))
         self.assertEqual(summary["train"], {"images": 3, "backgrounds": 1, "boxes": {"0": 1, "1": 1}})
+
+    def test_one_class_merged_into_another(self):
+        """0 人、1 人头、2 帽子、3 车：把人头并进车，帽子并进人，剩下的编号往前挪。"""
+        self.ok(self.client.post(f"{self.url}/classes", json={"names": ["帽子", "车"]}), 201)
+        self.ok(self.save(self.key, self.names[0], [box(0), box(1), box(2, x1=0), box(3)]))
+        merged = self.exported(merge_classes={"1": 3, "2": 0})
+        self.assertEqual(merged["data"], {"train": "images/train", "val": "images/val", "names": {0: "人", 1: "车"}})
+        self.assertEqual(merged["classes"], "人\n车\n")
+        self.assertEqual((merged["summary"]["classes"], merged["summary"]["train"]["boxes"]), (["人", "车"], {"0": 3, "1": 3}))
+        self.assertEqual(merged["listed"]["merged"], {"人头": "车", "帽子": "人"})
+        plain = self.exported()
+        name = self.names[0]
+        self.assertEqual([line[0] for line in plain["labels"][name]], ["0", "1", "2", "3"])
+        self.assertEqual([line[0] for line in merged["labels"][name]], ["0", "1", "0", "1"])
+        self.assertEqual([line[1:] for line in merged["labels"][name]], [line[1:] for line in plain["labels"][name]])  # 框没动
+        self.assertEqual(self.annotation(self.key, name)["boxes"][1]["class_id"], 1)  # 项目里的也没动
+
+    def test_without_merging_nothing_is_new(self):
+        """不合并的时候，导出来的和有这个功能以前一样。"""
+        for more in ({}, {"merge_classes": {}}):
+            seen = self.exported(**more)
+            self.assertEqual(list(seen["summary"]), ["name", "created_at", "split", "val_ratio", "classes", "train", "val"])
+            self.assertEqual((seen["classes"], seen["summary"]["train"]["boxes"]), ("人\n人头\n", {"0": 1, "1": 1}))
+            self.assertEqual(seen["listed"]["merged"], {})
+
+    def test_merges_that_make_no_sense(self):
+        self.ok(self.client.post(f"{self.url}/classes", json={"names": ["帽子"]}), 201)
+        for merge, status, code in (
+            ({"1": 1}, 422, "MERGE_INVALID"), ({"2": 1, "1": 0}, 422, "MERGE_INVALID"),
+            ({"0": 1, "1": 0}, 422, "MERGE_INVALID"),
+            ({"3": 0}, 404, "CLASS_NOT_FOUND"), ({"0": 3}, 404, "CLASS_NOT_FOUND"), ({"-1": 0}, 422, "VALIDATION_ERROR"),
+        ):
+            with self.subTest(merge=merge):
+                self.fails(self.export(merge_classes=merge), status, code)
+        self.assertIn("不能并进它自己", self.fails(self.export(merge_classes={"1": 1}), 422, "MERGE_INVALID"))
+        self.assertEqual(self.ok(self.client.get(f"{self.url}/exports"))["exports"], [])
 
     def test_an_export_does_not_change_afterwards(self):
         self.finish(self.ok(self.export(), 202))

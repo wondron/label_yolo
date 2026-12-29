@@ -104,9 +104,11 @@ export interface ClassUsage { id: number; name: string; done_boxes: number; othe
 
 export interface Job {
   id: string
-  kind: 'extract' | 'folder' | 'auto_label' | 'export'
+  kind: 'extract' | 'folder' | 'auto_label' | 'export' | 'train'
   title: string
   subject: string
+  /** 训练的是哪个分类器（它的 name）；别的任务是 null。 */
+  target: string | null
   batches: string[]
   status: 'queued' | 'running' | 'finished' | 'cancelled' | 'failed'
   done: number
@@ -137,6 +139,66 @@ export interface AutoLabelChoices {
 
 export interface AutoLabelInfo { models: Model[]; choices: AutoLabelChoices }
 
+/** 分类器的两个类别各一个数：base 是原来的类别，picked 是挑出来的类别。 */
+export interface BoxPair { base: number; picked: number }
+
+/** 某个阈值下，留作检验的框里两个类别各认对了几个。 */
+export interface CheckResult { threshold: number; base_right: number; picked_right: number }
+
+/** 上一次训练的情况。 */
+export interface Training {
+  trained_at: string
+  train_images: number
+  val_images: number
+  train_boxes: BoxPair
+  /** 留作检验、没有拿来训练的框。某一类可能一个也没有。 */
+  val_boxes: BoxPair
+  /** 按现在的阈值。 */
+  current: CheckResult
+  /** 几个阈值下的结果，阈值从小到大。 */
+  table: CheckResult[]
+  warning: string | null
+}
+
+/** 分类器：把一个类别的框再分成两类。 */
+export interface Classifier {
+  /** 两个类别的编号，比如「1-2」。只当标识用，不给人看。 */
+  name: string
+  /** 从哪个类别里挑。 */
+  base_class: number
+  /** 挑出来算哪个类别。 */
+  picked_class: number
+  /** 自动标注时用它。没训练好时开着也不起作用，见 problem。 */
+  enabled: boolean
+  threshold: number
+  /** 框的短边不到这么多像素，不拿来训练，自动标注时也不判。 */
+  min_side: number
+  flip: boolean
+  created_at: string
+  /** 自动标注时用不了它的原因；能用是 null。 */
+  problem: string | null
+  training: Training | null
+}
+
+export interface ClassifierList {
+  classifiers: Classifier[]
+  /** 这台机器训练不了的原因，话里带着怎么装；能训练是 null。 */
+  training_problem: string | null
+}
+
+/** large：短边不小于最小边的，训练用得上的只有这些。 */
+export interface BoxCount { total: number; large: number }
+
+export interface BatchBoxes { batch: string; base: BoxCount; picked: BoxCount }
+
+export interface BoxCounts {
+  /** 按多大的最小边数的。 */
+  min_side: number
+  /** 每个类别至少要有几个够大的，才能训练。 */
+  needed: number
+  batches: BatchBoxes[]
+}
+
 export type SplitMode = 'tail' | 'batch' | 'random'
 
 export interface Subset { images: number; backgrounds: number; boxes: Record<string, number> }
@@ -150,6 +212,8 @@ export interface DatasetExport {
   classes: string[]
   train: Subset
   val: Subset
+  /** 并掉的类别 -> 并进了哪个类别，都是名字；没并过是空的。 */
+  merged: Record<string, string>
 }
 
 export function isActive(job: Job): boolean {

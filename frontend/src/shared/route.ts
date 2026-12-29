@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-export const TABS = ['annotate', 'images', 'classes', 'auto', 'exports'] as const
+export const TABS = ['annotate', 'images', 'classes', 'classifiers', 'auto', 'exports'] as const
 export type Tab = typeof TABS[number]
 
 /** 页面的地址：刷新、收藏、发给别的标签页，都回到同一个项目、同一张图。 */

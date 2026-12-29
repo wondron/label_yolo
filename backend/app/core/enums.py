@@ -24,6 +24,7 @@ class JobKind(StrEnum):
     EXTRACT = "extract"  # 视频抽帧
     FOLDER = "folder"  # 从文件夹导入
     AUTO_LABEL = "auto_label"  # 用模型标注
+    TRAIN = "train"  # 训练分类器
     EXPORT = "export"  # 导出数据集
 
 
@@ -33,6 +34,12 @@ class JobStatus(StrEnum):
     FINISHED = "finished"
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+class ClassifierKind(StrEnum):
+    """分类器是用什么方法做的。"""
+
+    SMALL_CNN = "small_cnn"  # 小卷积模型
 
 
 class SplitMode(StrEnum):

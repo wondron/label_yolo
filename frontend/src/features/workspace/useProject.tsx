@@ -116,6 +116,8 @@ export function ProjectProvider({ projectId, fallback, children }: {
 
   // 看着后台任务
   const known = useRef<readonly Job[]>([])
+  /** 页面上的任务是什么时刻的样子：在那之前发出去的读取，带回来的是旧的，会把刚交的任务抹掉。 */
+  const jobsApplied = useRef(0)
   const wake = useRef(() => {})
 
   const receive = useCallback((next: Job[]) => {
@@ -124,7 +126,7 @@ export function ProjectProvider({ projectId, fallback, children }: {
     let ended = false
     for (const job of next) {
       const old = before.get(job.id)
-      if (!old || old.done !== job.done) changed ||= job.done > 0
+      if (!old || old.done !== job.done) changed ||= job.done > 0 && job.kind !== 'train' // 训练不动图片和标注
       if (!old || !isActive(old) || isActive(job)) continue
       ended = true
       if (job.status === 'finished') toast(`${job.title}完成：${job.result}`)
@@ -143,9 +145,11 @@ export function ProjectProvider({ projectId, fallback, children }: {
     known.current = []
     const poll = async () => {
       window.clearTimeout(timer)
+      const started = performance.now()
       try {
         const next = await listJobs(projectId)
-        if (stopped) return
+        if (stopped || started < jobsApplied.current) return
+        jobsApplied.current = started
         // 第一次看到的不算「刚做完」：可能是昨天做完的
         if (known.current.length === 0) known.current = next
         receive(next)
@@ -185,6 +189,7 @@ export function ProjectProvider({ projectId, fallback, children }: {
   }, [offline])
 
   const watch = useCallback((job: Job) => {
+    jobsApplied.current = performance.now()
     known.current = [job, ...known.current.filter(other => other.id !== job.id)]
     setJobs([...known.current])
     wake.current()

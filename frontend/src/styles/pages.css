@@ -1,13 +1,17 @@
-/* 全部项目、图片、类别、自动标注、导出。按内容区有多宽来排，不看窗口：导航收不收起来，地方不一样大。 */
+/* 全部项目、图片、类别、分类器、自动标注、导出。按内容区有多宽来排，不看窗口：导航收不收起来，地方不一样大。 */
 
 .page { display: flex; flex-direction: column; gap: .875rem; height: 100%; padding: .875rem .875rem 2.5rem; overflow-y: auto; }
 .page > * { flex-shrink: 0; }
 
-/* 左边内容、右边设置 */
-.columns { display: grid; grid-template-columns: minmax(0, 1fr) 18.5rem; gap: .875rem; }
-.columns > :last-child { align-self: start; }
+/* 左边内容，右边设置和按钮。写的先后就是做事的先后：窄的时候从上往下排成一列，Tab 键也照这个走 */
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: .875rem; }
 .column { display: flex; flex-direction: column; gap: .875rem; min-width: 0; }
 .column > :last-child { flex: 1; } /* 左边比右边短时补齐，两边一样高 */
+@container main (width >= 52rem) {
+  .columns { grid-template: auto 1fr / minmax(0, 1fr) 18.5rem; }
+  .columns > :nth-child(2) { grid-area: 1 / 2 / -1; align-self: start; } /* 第二块在右边；有第三块的，接在第一块下面 */
+  .columns > :first-child:nth-last-child(2) { grid-row: 1 / -1; }
+}
 
 /* -- 全部项目 ------------------------------------------------------------------------------ */
 
@@ -74,31 +78,95 @@
 .class-count b { min-width: 2.75rem; font-weight: 500; }
 .class-track { flex: 1; min-width: 3rem; }
 .class-track span { display: block; height: .5rem; border-radius: 0 99px 99px 0; forced-color-adjust: none; }
+@container table (width < 38rem) {
+  .classes-table thead th { white-space: normal; word-break: keep-all; }
+  .classes-table :is(th, td) { padding-inline: .75rem; }
+}
+@container table (width < 30rem) {
+  /* 条不画了，数字都在；名字点一下就能改，铅笔让出地方，换成看得见的框 */
+  .classes-table .class-track, .classes-table .icon-button:not(.is-danger) { display: none; }
+  .classes-table .name-input { min-width: 4.75rem; border-color: var(--line); }
+  .classes-table :is(th, td) { padding-inline: .5rem; }
+  .classes-table :is(th, td):first-child { padding-inline-start: .75rem; }
+  .classes-table :is(th, td):last-child { padding-inline-end: .25rem; }
+}
 @media (hover: hover) {
   .table tbody tr:hover { background: var(--hover); }
   .name-input:hover:not(:focus) { border-color: var(--line-control); }
 }
+
+/* -- 分类器 ------------------------------------------------------------------------------- */
+
+.classifiers { padding: .3125rem 1.125rem; font-size: .875rem; }
+.classifiers > li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; padding: .5rem 0; }
+.classifiers > li + li { border-top: 1px solid var(--line); }
+.classifier-about { flex: 1 1 16rem; }
+@container main (width >= 36rem) {
+  /* 有的能下载，有的还不能：勾选框和删除照样上下对齐 */
+  .classifiers { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); column-gap: 1.25rem; }
+  .classifiers > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .classifiers > li > .button { grid-column: 3; }
+  .classifiers > li > .icon-button { grid-column: 4; }
+}
+.classifiers .classifier-title { display: flex; flex-wrap: wrap; align-items: center; gap: .125rem .4375rem; }
+.classifier-title .class-name { gap: .375rem; }
+
+.check-table thead th, .count-table thead th { white-space: normal; }
+.check-table thead th { word-break: keep-all; overflow-wrap: anywhere; } /* 折行时不从类别名中间断开 */
+.check-table tbody tr { cursor: pointer; }
+.check-table tbody tr.is-current { background: var(--primary-soft); }
+.check-table td:first-child { width: 11rem; }
+.check-table .check { align-items: center; gap: .25rem .5625rem; }
+.check-table .check input { margin-top: 0; }
+.check-table .check span { white-space: nowrap; }
+.check-table .pill { background: var(--panel); color: var(--primary); }
+.share { display: flex; align-items: center; gap: .625rem; }
+.share-text { flex: 0 0 11.5rem; white-space: nowrap; }
+.share-text b { display: inline-block; min-width: 3rem; text-align: end; }
+@container table (width < 46rem) {
+  .share { display: grid; gap: .1875rem; }
+  .share-text b { min-width: 0; text-align: start; }
+}
+@container table (width < 36rem) {
+  .check-table td:first-child { width: auto; }
+  .check-table .check { flex-wrap: wrap; }
+  .share-text { display: grid; }
+  .share-text span { margin-inline-start: -.5em; color: var(--muted); } /* 全角括号左边是空的，往回收一点才对得齐 */
+}
+.threshold { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .625rem; }
+.threshold input { width: 5.5rem; min-height: 2rem; padding: 0 .5rem; border-radius: 8px; font-weight: 600; text-align: end; }
+
+.count-table thead th { vertical-align: bottom; overflow-wrap: anywhere; }
+.count-table small { display: block; word-break: keep-all; color: var(--muted); font-size: .75rem; font-weight: 400; }
+.count-table td:not(:first-child), .count-table th:not(:first-child) { width: 27%; }
+.count-table tfoot tr { border-top: 1px solid var(--line); background: var(--panel-head); }
+.count-table .pill { margin-inline-start: .625rem; white-space: nowrap; }
+@container table (width < 36rem) { .count-table .pill { display: block; width: fit-content; margin-inline-start: 0; } }
+.training { display: grid; gap: .5rem; font-size: .8125rem; }
 
 /* -- 自动标注、导出 ------------------------------------------------------------------------- */
 
 .checklist { padding: .4375rem 1.125rem; font-size: .875rem; }
 .checklist li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.25rem; min-height: 2.375rem; padding: .3125rem 0; }
 .checklist .check { flex: 1 1 12rem; }
+@container main (width >= 36rem) {
+  /* 每行的数字从同一处开始，上下对得齐；屏幕再宽，离名字也不会太远 */
+  .checklist { display: grid; grid-template-columns: minmax(0, 36rem) auto auto; justify-content: start; column-gap: 1.25rem; }
+  .checklist li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+}
 .checklist-detail { display: inline-flex; gap: .75rem; color: var(--muted); font-size: .8125rem; }
 .checklist-actions { display: inline-flex; flex-wrap: wrap; gap: 0 .75rem; }
-.mapping td:first-child { width: 45%; }
-.mapping select { min-width: 10rem; max-width: 100%; min-height: 2rem; border-radius: 8px; }
+.mapping { table-layout: fixed; } /* 名字再长也折行，不把右边的选择框挤出去 */
+.mapping th:first-child { width: 45%; }
+.mapping td { overflow-wrap: anywhere; }
+.mapping .class-name { width: 100%; }
+.mapping select { width: 100%; min-width: 0; max-width: 20rem; min-height: 2rem; border-radius: 8px; }
 .swatch.is-none { border: 1px dashed var(--line-control); }
 
-.models { display: grid; gap: .25rem; }
-.models li { display: flex; align-items: flex-start; gap: .25rem; }
+.models { padding: .3125rem 1.125rem; font-size: .875rem; }
+.models li { display: flex; align-items: center; gap: .25rem; }
 .models .check, .splits .check { flex: 1; padding: .375rem 0; }
-.models b, .models small, .splits b, .splits small { display: block; }
-.models b, .splits b { font-weight: 600; }
-.models small, .splits small { color: var(--muted); font-size: .8125rem; line-height: 1.6; }
-.models small.is-error { color: var(--bad-ink); }
 .splits legend { margin-bottom: .25rem; padding: 0; font-weight: 600; }
-.sending { display: grid; gap: .375rem; font-size: .8125rem; }
 
 .exports > li { padding: .875rem 0 .625rem; }
 .exports > li + li { border-top: 1px solid var(--line); }
@@ -107,7 +175,7 @@
 .export-head time { flex: 1; color: var(--muted); font-size: .8125rem; white-space: nowrap; }
 .exports .table { border-block: 1px solid var(--line); font-size: .8125rem; }
 .exports .table th, .exports .table td { padding-block: .375rem; white-space: nowrap; }
-.exports li > .is-waiting { padding: .625rem 1.125rem 0; font-size: .8125rem; }
+.export-note { padding: .5rem 1.125rem 0; font-size: .8125rem; }
 .export-path { display: flex; align-items: center; gap: .625rem; padding: .375rem .75rem 0 1.125rem; font-size: .8125rem; }
 .export-path .muted { flex-shrink: 0; }
 
@@ -116,16 +184,13 @@
 @container main (width < 60rem) {
   .imports { grid-template-columns: minmax(0, 1fr); }
 }
-@container main (width < 52rem) {
-  .columns { grid-template-columns: minmax(0, 1fr); }
-  .columns > :last-child { align-self: auto; }
-}
 @container main (width < 36rem) {
+  .classifiers > li > .icon-button { margin-inline-start: auto; }
   .metrics { gap: .5rem; }
   .metric { grid-template-columns: minmax(0, 1fr); gap: 0; padding: .5rem .625rem .5625rem; }
   .metric .lucide { display: none; }
-  .panel-head, .panel-body, .panel-foot, .checklist, .missing { padding-inline: .875rem; }
-  .table th, .table td { padding-inline: .75rem; }
+  .panel-head, .panel-body, .panel-foot, .checklist, .classifiers, .models, .export-note, .missing { padding-inline: .875rem; }
+  .export-head, .export-path { padding-inline-start: .875rem; }
   .cards { padding: .75rem; }
   .drop { padding: .875rem; }
   .drop .button { flex: 1; padding-inline: .5rem; }

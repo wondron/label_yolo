@@ -16,8 +16,8 @@ import random
 import shutil
 import zipfile
 from collections import Counter
-from collections.abc import Iterator, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TypeVar
@@ -58,6 +58,30 @@ class ExportSummary:
     classes: list[str]
     train: SubsetStats
     val: SubsetStats
+    merged: dict[str, str] = field(default_factory=dict)  # 并掉的类别 -> 并进了哪个类别，都是名字
+
+
+# -- 合并类别 --------------------------------------------------------------------------------
+
+
+def merge_classes(classes: Sequence[str], merge: Mapping[int, int]) -> tuple[list[str], list[int]]:
+    """merge：哪个类别并进哪个类别。返回 (剩下的类别, 每个原来的编号现在是几)：并掉的没有了，后面的往前挪。"""
+    for source, target in merge.items():
+        if max(source, target) >= len(classes):
+            raise AppError("CLASS_NOT_FOUND", "要合并的类别里有不存在的，请刷新页面后重选")
+        if source == target:
+            raise AppError("MERGE_INVALID", f"「{classes[source]}」不能并进它自己")
+        if target in merge:
+            raise AppError(
+                "MERGE_INVALID",
+                f"「{classes[source]}」要并进「{classes[target]}」，可是「{classes[target]}」自己也要并掉。请直接选最后留下的那个类别",
+            )
+    kept = [class_id for class_id in range(len(classes)) if class_id not in merge]
+    numbers = {class_id: index for index, class_id in enumerate(kept)}
+    return (
+        [classes[class_id] for class_id in kept],
+        [numbers[merge.get(class_id, class_id)] for class_id in range(len(classes))],
+    )
 
 
 # -- 划分 ------------------------------------------------------------------------------------
@@ -169,16 +193,20 @@ class ExportDataset:
         self._classes = classes
         self._jobs = jobs
 
-    def start(self, project: Project, *, keys: Sequence[str], mode: SplitMode, val_ratio: float) -> Job:
-        """该报的错在这里就报：没有类别、没有标好的图片、分不出来。"""
-        if not self._classes.list(project):
+    def start(
+        self, project: Project, *, keys: Sequence[str], mode: SplitMode, val_ratio: float, merge: Mapping[int, int]
+    ) -> Job:
+        """merge：把哪个类别并进哪个类别，只影响导出来的。该报的错在这里就报：没有类别、没有标好的图片、分不出来。"""
+        classes = self._classes.list(project)
+        if not classes:
             raise AppError("EXPORT_EMPTY", "项目还没有类别，请先加类别再标注")
+        merge_classes(classes, merge)
         keys = list(dict.fromkeys(keys))
         train, val = split_images([self._done(project, key) for key in keys], mode, val_ratio)
         name = f"{slugify(project.info.name, fallback='dataset')}_{datetime.now():%Y%m%d_%H%M%S}"
         return self._jobs.submit(Job(
             kind=JobKind.EXPORT, project_id=project.id, title="导出", subject=name,
-            work=lambda job: self._run(project, name, mode, val_ratio, train, val, job),
+            work=lambda job: self._run(project, name, mode, val_ratio, merge, train, val, job),
             batches=frozenset(keys), total=len(train) + len(val),
         ))
 
@@ -191,15 +219,16 @@ class ExportDataset:
         ]
 
     def _run(
-        self, project: Project, name: str, mode: SplitMode, val_ratio: float,
+        self, project: Project, name: str, mode: SplitMode, val_ratio: float, merge: Mapping[int, int],
         train: list[tuple[str, str]], val: list[tuple[str, str]], job: Job,
     ) -> str:
-        classes = self._classes.list(project)
+        before = self._classes.list(project)
+        classes, numbers = merge_classes(before, merge)
         # 先写在临时文件夹里，全部写完再改成正式的名字：看得到的导出一定是完整的
         work = project.exports_dir / f".{name}.tmp"
         try:
             stats = {
-                subset: self._write_subset(project, work, subset, images, classes, job)
+                subset: self._write_subset(project, work, subset, images, numbers, job)
                 for subset, images in (("train", train), ("val", val))
             }
             content = {"train": "images/train", "val": "images/val", "names": dict(enumerate(classes))}
@@ -207,8 +236,11 @@ class ExportDataset:
                 yaml.safe_dump(content, allow_unicode=True, sort_keys=False), encoding="utf-8", newline="\n"
             )
             (work / "classes.txt").write_text("".join(f"{item}\n" for item in classes), encoding="utf-8", newline="\n")
-            summary = ExportSummary(name, utc_now(), mode, val_ratio, classes, stats["train"], stats["val"])
-            (work / _SUMMARY).write_text(json.dumps(asdict(summary), ensure_ascii=False, indent=2), encoding="utf-8")
+            merged = {before[source]: before[target] for source, target in merge.items()}
+            summary = asdict(ExportSummary(name, utc_now(), mode, val_ratio, classes, stats["train"], stats["val"], merged))
+            if not merged:
+                del summary["merged"]
+            (work / _SUMMARY).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(work, project.exports_dir / name)
         except BaseException:
             shutil.rmtree(work, ignore_errors=True)
@@ -216,8 +248,9 @@ class ExportDataset:
         return f"训练 {stats['train'].images} 张，验证 {stats['val'].images} 张"
 
     def _write_subset(
-        self, project: Project, work: Path, subset: str, images: list[tuple[str, str]], classes: list[str], job: Job
+        self, project: Project, work: Path, subset: str, images: list[tuple[str, str]], numbers: Sequence[int], job: Job
     ) -> SubsetStats:
+        """numbers：项目里的每个类别编号，导出来是几。"""
         images_dir, labels_dir = work / "images" / subset, work / "labels" / subset
         images_dir.mkdir(parents=True)
         labels_dir.mkdir(parents=True)
@@ -226,17 +259,18 @@ class ExportDataset:
         for key, name in images:
             job.check()
             annotation = self._labels.read(project, key, name)
-            unknown = next((box.class_id for box in annotation.boxes if box.class_id >= len(classes)), None)
+            unknown = next((box.class_id for box in annotation.boxes if box.class_id >= len(numbers)), None)
             if unknown is not None:
                 raise AppError(
-                    "LABEL_FILE_INVALID", f"{name} 的标注用到了类别编号 {unknown}，但项目只有 {len(classes)} 个类别"
+                    "LABEL_FILE_INVALID", f"{name} 的标注用到了类别编号 {unknown}，但项目只有 {len(numbers)} 个类别"
                 )
+            found = [replace(box, class_id=numbers[box.class_id]) for box in annotation.boxes]
             source = self._images.path(project, key, name)
             self._link(source, images_dir / source.name)
-            (labels_dir / f"{name}.txt").write_bytes(format_label(annotation.boxes))
+            (labels_dir / f"{name}.txt").write_bytes(format_label(found))
             stats.images += 1
-            stats.backgrounds += not annotation.boxes
-            boxes.update(box.class_id for box in annotation.boxes)
+            stats.backgrounds += not found
+            boxes.update(box.class_id for box in found)
             job.done += 1
         stats.boxes = dict(sorted(boxes.items()))
         return stats

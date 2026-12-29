@@ -5,8 +5,10 @@ import { expect, type Page, type TestInfo } from '@playwright/test'
 export const PASSWORD = 'e2e-password'
 export const MODEL = 'e2e/.tmp/colours.onnx'
 
-/** 一张纯色的 BMP；seed 改一个角上的像素，让每张内容都不一样。 */
-function bitmap([red, green, blue]: readonly number[], seed: number, width = 64, height = 48): Buffer {
+type Colour = readonly [red: number, green: number, blue: number]
+
+/** 一张 BMP，每个点什么颜色由 paint 说；seed 改一个角上的像素，让每张内容都不一样。宽要是 4 的倍数。 */
+function bitmap(paint: (x: number, y: number) => Colour, seed: number, width = 64, height = 48): Buffer {
   const data = Buffer.alloc(54 + width * height * 3)
   data.write('BM')
   data.writeUInt32LE(data.length, 2)
@@ -16,12 +18,15 @@ function bitmap([red, green, blue]: readonly number[], seed: number, width = 64,
   data.writeInt32LE(height, 22)
   data.writeUInt16LE(1, 26)
   data.writeUInt16LE(24, 28)
-  for (let at = 54; at < data.length; at += 3) data.set([blue, green, red], at)
+  for (let index = 0; index < width * height; index++) {
+    const [red, green, blue] = paint(index % width, Math.floor(index / width))
+    data.set([blue, green, red], 54 + index * 3)
+  }
   data.writeUInt16LE(seed, 54)
   return data
 }
 
-const RED = [240, 20, 20]
+const RED: Colour = [240, 20, 20]
 let lastSeed = 0
 
 /** 在硬盘上放一个文件夹，里面几张红色的图，分在两个子文件夹里。 */
@@ -30,7 +35,7 @@ export function imageFolder(info: TestInfo, name: string, count: number): string
   for (let index = 0; index < count; index++) {
     const folder = join(root, index % 2 ? '晚上' : '白天')
     mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, `img${index}.bmp`), bitmap(RED, ++lastSeed))
+    writeFileSync(join(folder, `img${index}.bmp`), bitmap(() => RED, ++lastSeed))
   }
   return root
 }
@@ -56,6 +61,33 @@ export async function openProject(page: Page, name: string, classes: string[], t
 export async function uploadFolder(page: Page, folder: string, count: number) {
   await page.getByLabel('选择文件夹').setInputFiles(folder)
   await expect(page.getByText(`传完了，${count} / ${count} 张`)).toBeVisible()
+}
+
+/** 四个角各一个 100 像素见方的框，再加一个整张 200 像素见方的。 */
+const FIVE = [[0, 0, 0.5, 0.5], [0.5, 0, 1, 0.5], [0, 0.5, 0.5, 1], [0.5, 0.5, 1, 1], [0, 0, 1, 1]] as const
+
+/**
+ * 用接口加一批黑白条纹图：一张横的、一张竖的，轮着来。
+ *
+ * marked：横的、竖的各是哪一类。给了就都标好，每张 5 个框；不给就是没标过的。
+ */
+export async function addStripes(page: Page, id: string, batchName: string, count: number, marked?: readonly [across: number, upright: number]) {
+  const project = `/api/projects/${id}`
+  const { key } = await (await page.request.post(`${project}/batches`, { data: { name: batchName } })).json() as { key: string }
+  for (let index = 0; index < count; index++) {
+    const seed = ++lastSeed
+    const upright = index % 2
+    const thick = 6 + seed * 5 % 9 // 粗细、从哪儿开始，每张不一样
+    const content = bitmap((x, y) => Math.floor(((upright ? x : y) + seed * 3) / thick) % 2 ? [235, 235, 235] : [20, 20, 20], seed, 200, 200)
+    const { batch, name } = await (await page.request.post(`${project}/batches/${key}/images?name=${index}.bmp`, { data: content })).json() as { batch: string; name: string }
+    if (!marked) continue
+    const annotation = `${project}/images/${batch}/${name}/annotation`
+    const { version } = await (await page.request.get(annotation)).json() as { version: string }
+    const saved = await page.request.put(annotation, {
+      data: { version, status: 'done', boxes: FIVE.map(([x1, y1, x2, y2]) => ({ class_id: marked[upright], x1, y1, x2, y2 })) },
+    })
+    expect(saved.status()).toBe(200)
+  }
 }
 
 /** 在画布中间拖出一个框。 */

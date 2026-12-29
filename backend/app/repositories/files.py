@@ -7,7 +7,7 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypeVar
+from typing import BinaryIO, TypeVar
 
 T = TypeVar("T")
 
@@ -40,6 +40,11 @@ def atomic_write(path: Path, data: bytes, *, durable: bool = False) -> None:
 
 def read_file(path: Path) -> bytes:
     return _patiently(path.read_bytes)
+
+
+def open_file(path: Path) -> BinaryIO:
+    """只看开头一点的时候用，不用整个读进来。"""
+    return _patiently(lambda: path.open("rb"))
 
 
 def remove_file(path: Path) -> bool:

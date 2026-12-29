@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+from typing import BinaryIO
 
 import cv2
 import numpy as np
@@ -24,6 +25,15 @@ def decode_image(data: bytes, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | Non
     try:
         return cv2.imdecode(np.frombuffer(data, np.uint8), flags | cv2.IMREAD_IGNORE_ORIENTATION)
     except cv2.error:  # 文件头写的尺寸大得离谱
+        return None
+
+
+def read_size(file: BinaryIO) -> tuple[int, int] | None:
+    """(宽, 高)，和 decode_image 解出来的一样。只读文件头，比解码快一百倍；看不懂返回 None。"""
+    try:
+        with Image.open(file) as picture:
+            return picture.size
+    except Exception:  # Pillow 每种坏法都有自己的异常类型
         return None
 
 

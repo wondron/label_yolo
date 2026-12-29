@@ -2,6 +2,8 @@
 #     pip install -r requirements.txt onnxruntime
 #     pip install -r requirements.txt "onnxruntime-gpu[cuda,cudnn]"
 # 两个只能装一个。都不装也能用，只是没有自动标注
+# 要训练分类器再装两个，不装的话已经训练好的照常能用：
+#     pip install torch onnx
 fastapi>=0.165,<1
 uvicorn>=0.54,<1
 opencv-python-headless>=4.10,<5   # 解码图片和视频（自带 FFmpeg）、缩略图

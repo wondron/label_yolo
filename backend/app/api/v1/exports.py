@@ -28,7 +28,9 @@ def list_exports(state: StateDep, project: ProjectDep) -> ExportListResponse:
     description="在后台做。只导出标好的图片；没标的、跳过的和待确认的不导出。", responses=errors(404, 409),
 )
 def start_export(state: StateDep, project: ProjectDep, body: StartExportRequest) -> JobItem:
-    return job_item(state.export_dataset.start(project, keys=body.batches, mode=body.split, val_ratio=body.val_ratio))
+    return job_item(state.export_dataset.start(
+        project, keys=body.batches, mode=body.split, val_ratio=body.val_ratio, merge=body.merge_classes
+    ))
 
 
 @router.get("/{name}/download", summary="打成 zip 下载", responses=errors(404))

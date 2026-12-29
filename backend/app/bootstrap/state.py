@@ -9,12 +9,14 @@ from app.core.settings import Settings
 from app.repositories.batches import BatchesRepository
 from app.repositories.choices import ChoicesRepository
 from app.repositories.classes import ClassesRepository
+from app.repositories.classifiers import ClassifiersRepository
 from app.repositories.images import ImagesRepository
 from app.repositories.labels import LabelsRepository
 from app.repositories.models import ModelsRepository
 from app.repositories.places import Places
 from app.repositories.projects import ProjectRegistry
 from app.services.auto_label import AutoLabel
+from app.services.box_classifiers import BoxClassifiers
 from app.services.catalog import Catalog
 from app.services.export_dataset import ExportDataset
 from app.services.import_folder import ImportFolder
@@ -38,6 +40,7 @@ class ApplicationState:
     import_images: ImportImages
     import_video: ImportVideo
     import_folder: ImportFolder
+    box_classifiers: BoxClassifiers
     auto_label: AutoLabel
     export_dataset: ExportDataset
 
@@ -50,6 +53,7 @@ def build_state(settings: Settings, sessions: SessionKeeper) -> ApplicationState
     labels = LabelsRepository()
     jobs = JobManager()
     import_images = ImportImages(batches, images, settings.imports)
+    box_classifiers = BoxClassifiers(batches, images, labels, classes, ClassifiersRepository(), jobs, settings.model)
     return ApplicationState(
         settings=settings,
         sessions=sessions,
@@ -64,6 +68,9 @@ def build_state(settings: Settings, sessions: SessionKeeper) -> ApplicationState
         import_images=import_images,
         import_video=ImportVideo(batches, images, jobs, settings.imports),
         import_folder=ImportFolder(batches, labels, classes, import_images, jobs, places, settings.imports),
-        auto_label=AutoLabel(batches, images, labels, classes, ModelsRepository(), ChoicesRepository(), jobs, settings.model),
+        box_classifiers=box_classifiers,
+        auto_label=AutoLabel(
+            batches, images, labels, classes, ModelsRepository(), ChoicesRepository(), box_classifiers, jobs, settings.model
+        ),
         export_dataset=ExportDataset(batches, images, labels, classes, jobs),
     )

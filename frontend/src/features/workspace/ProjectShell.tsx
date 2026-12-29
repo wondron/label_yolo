@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Frame, type NavItem } from '../../shared/Frame'
 import {
-  ArrowLeft, CircleHelp, Images, LayoutGrid, LoaderCircle, PackageCheck, Settings2, SquareDashedMousePointer, Tags, WandSparkles, type Icon,
+  ArrowLeft, CircleHelp, Images, LayoutGrid, LoaderCircle, PackageCheck, Settings2, Split, SquareDashedMousePointer, Tags, WandSparkles, type Icon,
 } from '../../shared/icons'
 import { useTitle } from '../../shared/page'
 import { TABS, formatRoute, useRoute, type Tab } from '../../shared/route'
@@ -11,6 +11,7 @@ import { AnnotatePage } from '../annotate/AnnotatePage'
 import { ShortcutsDialog } from '../annotate/ShortcutsDialog'
 import { AutoLabelPage } from '../auto-label/AutoLabelPage'
 import { ClassesPage } from '../classes/ClassesPage'
+import { ClassifiersPage } from '../classifiers/ClassifiersPage'
 import { ExportsPage } from '../exports/ExportsPage'
 import { ImagesPage } from '../images/ImagesPage'
 import { useUploads } from '../images/useUploads'
@@ -22,6 +23,7 @@ const PAGES: Record<Tab, { name: string; what: string; icon: Icon }> = {
   annotate: { name: '标注', what: '一张张画框，改完自动保存', icon: SquareDashedMousePointer },
   images: { name: '图片', what: '导入图片和视频，看每一批标到哪儿了', icon: Images },
   classes: { name: '类别', what: '要识别的目标', icon: Tags },
+  classifiers: { name: '分类器', what: '把一个类别的框再分成两类', icon: Split },
   auto: { name: '自动标注', what: '模型先标一遍，再由人确认', icon: WandSparkles },
   exports: { name: '导出', what: '把标好的变成 YOLO 数据集', icon: PackageCheck },
 }
@@ -100,6 +102,7 @@ function Shell() {
     {tab !== 'annotate' && <div className="page" key={tab}>
       {tab === 'images' && <ImagesPage uploads={uploads} />}
       {tab === 'classes' && <ClassesPage />}
+      {tab === 'classifiers' && <ClassifiersPage />}
       {tab === 'auto' && <AutoLabelPage />}
       {tab === 'exports' && <ExportsPage />}
     </div>}

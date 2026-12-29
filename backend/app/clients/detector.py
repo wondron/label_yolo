@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import ast
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -94,12 +94,26 @@ def _select(
     keep = large & (class_ids >= 0)
     corners, scores, class_ids = corners[keep], scores[keep], class_ids[keep]
     # 已经去过重的模型也再去一遍：模型的几个类别可能对到项目的同一个类别，同一个目标就有了两个框
-    rectangles = np.hstack((corners[:, :2], corners[:, 2:] - corners[:, :2]))
-    best = cv2.dnn.NMSBoxesBatched(rectangles, scores, class_ids, 0.0, _SAME_OBJECT)
     return [
         Detection(int(class_ids[index]), float(scores[index]), *map(float, corners[index]))
-        for index in list(best)[:_MAX_DETECTIONS]
+        for index in _strongest(corners, scores, class_ids)[:_MAX_DETECTIONS]
     ]
+
+
+def _strongest(corners: np.ndarray, scores: np.ndarray, class_ids: np.ndarray) -> list[int]:
+    """同一类里重叠太多的只留把握最大的。返回留下的是第几个，把握大的在前。"""
+    rectangles = np.hstack((corners[:, :2], corners[:, 2:] - corners[:, :2]))
+    return [int(index) for index in cv2.dnn.NMSBoxesBatched(rectangles, scores, class_ids, 0.0, _SAME_OBJECT)]
+
+
+def strongest(found: Sequence[Detection]) -> list[int]:
+    """改过类别以后再去一次重，规则和找目标时一样。返回留下的是第几个，把握大的在前。"""
+    if not found:
+        return []
+    return _strongest(
+        np.array([(box.x1, box.y1, box.x2, box.y2) for box in found]),
+        np.array([box.confidence for box in found]), np.array([box.class_id for box in found]),
+    )
 
 
 def _runtime() -> Any:

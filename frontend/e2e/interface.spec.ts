@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { PASSWORD, drawBox, imageFolder, login, openProject, uploadFolder } from './helpers'
+import { PASSWORD, addStripes, drawBox, imageFolder, login, openProject, uploadFolder } from './helpers'
 
 test.beforeEach(async ({ page }) => { await login(page) })
 
@@ -148,10 +148,34 @@ test('连不上服务器：说清楚，正在看的图不动，连上了自己�
   await expect(page.locator('.save')).toHaveText('已保存') // 过几秒自己补存，不用人点
 })
 
+test('刚交的任务：之前发出去、晚到的那次读取不会把它从页面上抹掉', async ({ page }) => {
+  const id = await openProject(page, '晚到', ['human'], 'exports')
+  await addStripes(page, id, '人', 2, [0, 0])
+  const held: (() => void)[] = [] // 头两次读任务的回答先压着：交之前一次，交之后一次
+  await page.route('**/jobs', async route => {
+    if (held.length === 2) return route.continue()
+    const response = await route.fetch()
+    await new Promise<void>(done => { held.push(done) })
+    await route.fulfill({ response })
+  })
+  await page.reload()
+  await expect.poll(() => held.length).toBe(1)
+  await button(page, '导出 2 张').click()
+  await expect.poll(() => held.length).toBe(2)
+
+  const late = page.waitForResponse('**/jobs')
+  held[0]!()
+  await (await late).finished()
+  await page.waitForTimeout(200) // 会抹掉的话，这时已经抹掉了
+  await expect(button(page, /^正在导出/)).toBeVisible()
+  held[1]!()
+  await expect(page.locator('.exports > li')).toHaveCount(1)
+})
+
 test('每一页：标签上的标题跟着变，只有一个一级标题；手机上从抽屉换页，不会左右晃', async ({ page }, info) => {
   await openProject(page, '换页', ['human'])
   await uploadFolder(page, imageFolder(info, '照片', 3), 3)
-  const pages = [['标注', /^标注/], ['图片', /^图片/], ['类别', /^类别/], ['自动标注', '自动标注'], ['导出', '导出']] as const
+  const pages = [['标注', /^标注/], ['图片', /^图片/], ['类别', /^类别/], ['分类器', '分类器'], ['自动标注', '自动标注'], ['导出', '导出']] as const
   for (const phone of [false, true]) {
     if (phone) await page.setViewportSize({ width: 390, height: 844 })
     for (const [title, link] of pages) {

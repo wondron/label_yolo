@@ -136,8 +136,8 @@ class AppCase(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f"任务 {job['title']} 在 {timeout} 秒内没有结束")
 
-    def finish(self, job: dict) -> str:
+    def finish(self, job: dict, timeout: float = 30.0) -> str:
         """等任务做完，返回它的结果说明。"""
-        ended = self.wait(job)
+        ended = self.wait(job, timeout)
         self.assertEqual(ended["status"], "finished", ended)
         return ended["result"]

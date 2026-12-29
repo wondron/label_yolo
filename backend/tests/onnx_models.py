@@ -1,4 +1,4 @@
-"""现场生成的小 ONNX 模型，在检测程序看来和 ultralytics 导出的一样。"""
+"""现场生成的小 ONNX 模型：检测用的和 ultralytics 导出的一样，分类用的和这里训练出来的一样。"""
 
 from __future__ import annotations
 
@@ -50,3 +50,22 @@ def save_colour_model(
     helper.set_model_props(model, {key: value for key, value in values.items() if value})
     save_model(model, str(path))
     return path
+
+
+def blue_classifier() -> bytes:
+    """装作训练好的框分类器：小图越蓝，越有把握是「挑出来的类别」；平均的蓝是 128 时正好一半。"""
+    weights = np.zeros((2, 3, 1, 1), np.float32)
+    weights[1, 0] = 0.05  # 输入是 BGR，第 0 个通道是蓝
+    nodes = [
+        helper.make_node("Conv", ["image", "weights", "bias"], ["maps"], kernel_shape=[1, 1]),
+        helper.make_node("GlobalAveragePool", ["maps"], ["means"]),
+        helper.make_node("Flatten", ["means"], ["scores"], axis=1),
+        helper.make_node("Softmax", ["scores"], ["probability"], axis=1),
+    ]
+    graph = helper.make_graph(
+        nodes, "blue",
+        [helper.make_tensor_value_info("image", TensorProto.FLOAT, [1, 3, SIZE, SIZE])],
+        [helper.make_tensor_value_info("probability", TensorProto.FLOAT, [1, 2])],
+        [numpy_helper.from_array(weights, "weights"), numpy_helper.from_array(np.array([0, -6.4], np.float32), "bias")],
+    )
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", 12)], ir_version=7).SerializeToString()

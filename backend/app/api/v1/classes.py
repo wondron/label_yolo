@@ -50,11 +50,13 @@ def rename_class(state: StateDep, project: ProjectDep, class_id: ClassId, body: 
 
 @router.delete(
     "/{class_id}", response_model=ClassListResponse, summary="删除最后一个类别",
-    description="标注里存的是编号，删中间的会让后面全错位，所以只能删最后一个，而且要没有框在用。", responses=errors(404, 409),
+    description="标注里存的是编号，删中间的会让后面全错位，所以只能删最后一个，而且要没有框在用。用到它的分类器一起删掉。",
+    responses=errors(404, 409),
 )
 def delete_class(state: StateDep, project: ProjectDep, class_id: ClassId) -> ClassListResponse:
     with project.lock:  # 数完到删掉之间，不能有人用它画了新的框
         done, others = state.catalog.class_boxes(project)
         names = state.classes.remove_last(project, class_id, done[class_id] + others[class_id])
         state.auto_label.forget_class(project, class_id)
+        state.box_classifiers.forget_class(project, class_id)
     return _response(names)

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { addClasses, deleteClass, getClassUsage, renameClass } from '../../entities/api'
+import { addClasses, deleteClass, getClassUsage, listClassifiers, renameClass } from '../../entities/api'
 import { classColor, parseClassLines } from '../../entities/classes'
-import type { ClassUsage } from '../../entities/types'
+import { takenClasses, titleOf } from '../../entities/classifiers'
+import type { Classifier, ClassUsage } from '../../entities/types'
 import { errorMessage, isAbort } from '../../shared/api'
-import { SubmitButton } from '../../shared/dialog'
+import { ConfirmDialog, SubmitButton } from '../../shared/dialog'
 import { formatCount } from '../../shared/format'
 import { FileText, Pencil, Tags, Trash2 } from '../../shared/icons'
 import { isChoosingWord } from '../../shared/keyboard'
@@ -19,6 +20,8 @@ export function ClassesPage() {
   const [lines, setLines] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** 要删的类别，和用到它、会一起删掉的分类器。names：打开时的类别，删掉以后关上之前还要用。 */
+  const [doomed, setDoomed] = useState<{ id: number; names: readonly string[]; classifier: Classifier } | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const added = parseClassLines(lines)
 
@@ -33,26 +36,37 @@ export function ClassesPage() {
     return () => controller.abort()
   }, [count, settled, classes])
 
-  async function run(action: () => Promise<string[]>, done?: () => void) {
+  async function run(action: () => Promise<void>) {
     setError(null)
     setBusy(true)
     try {
-      setClasses(await action())
-      done?.()
+      await action()
     } catch (failure) {
       setError(errorMessage(failure))
     }
     setBusy(false)
   }
 
+  /** 能删的都是没有框在用的，直接删。有分类器用到它的，先说清楚会一起删掉。 */
+  const remove = (id: number) => run(async () => {
+    const { classifiers } = await listClassifiers(project.id)
+    const classifier = takenClasses(classifiers).get(id)
+    if (classifier) setDoomed({ id, names: classes, classifier })
+    else setClasses(await deleteClass(project.id, id))
+  })
+
   function add(event: FormEvent) {
     event.preventDefault()
-    void run(() => addClasses(project.id, added), () => { setLines(''); toast(`加了 ${added.length} 个类别`) })
+    void run(async () => {
+      setClasses(await addClasses(project.id, added))
+      setLines('')
+      toast(`加了 ${added.length} 个类别`)
+    })
   }
 
   const most = Math.max(1, ...(usage ?? []).map(entry => entry.done_boxes))
   return <>
-    {error && <Banner kind="error" onDismiss={() => setError(null)}>{error}</Banner>}
+    {error && <Banner kind="error" reveal onDismiss={() => setError(null)}>{error}</Banner>}
     <div className="columns">
       <section className="panel" aria-label="类别">
         {classes.length === 0 ? <Empty icon={Tags} title="还没有类别"><p>要识别什么就加什么，比如 human、head。有了类别才能画框。</p></Empty>
@@ -60,8 +74,8 @@ export function ClassesPage() {
             <thead><tr><th>编号</th><th>名字</th><th>标好的框</th><th>没确认、跳过的</th><th>操作</th></tr></thead>
             <tbody>{classes.map((name, id) => <ClassRow key={id} id={id} name={name} most={most} last={id === classes.length - 1}
               usage={usage?.find(entry => entry.id === id)}
-              onRename={next => void run(() => renameClass(project.id, id, next))}
-              onDelete={() => void run(() => deleteClass(project.id, id))} />)}</tbody>
+              onRename={next => void run(async () => setClasses(await renameClass(project.id, id, next)))}
+              onDelete={() => void remove(id)} />)}</tbody>
           </table></div>}
       </section>
       <Panel title="加类别">
@@ -80,6 +94,11 @@ export function ClassesPage() {
       </Panel>
     </div>
     <Note>编号就是模型输出的类别编号，标注文件里存的也是它，所以顺序不能调。可以改名、在后面加，和删掉没用过的最后一个。</Note>
+
+    {doomed && <ConfirmDialog title={`删除类别「${doomed.names[doomed.id]}」`} action="连分类器一起删" onClose={() => setDoomed(null)}
+      onConfirm={async () => setClasses(await deleteClass(project.id, doomed.id))}>
+      <p>有一个分类器用到它：{titleOf(doomed.classifier, doomed.names)}。删掉这个类别，<b>这个分类器会一起删掉</b>{doomed.classifier.training && '，训练好的模型也没了'}，不能恢复。</p>
+    </ConfirmDialog>}
   </>
 }
 

@@ -69,7 +69,7 @@
 .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .875rem; min-height: 3rem; padding: .625rem 1.125rem; border-bottom: 1px solid var(--line); }
 .panel-head h2 { flex: 1; font-size: 1rem; font-weight: 700; }
 .panel-head .muted, .panel-head .check { font-size: .8125rem; }
-.panel-body { display: grid; gap: .875rem; align-content: start; padding: 1rem 1.125rem 1.125rem; font-size: .875rem; }
+.panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: .875rem; align-content: start; padding: 1rem 1.125rem 1.125rem; font-size: .875rem; }
 .panel-body p.muted, .panel-foot { font-size: .8125rem; line-height: 1.7; }
 .panel-body > .button { justify-self: stretch; }
 .panel-body > .text-button { justify-self: start; }
@@ -82,11 +82,11 @@
 .empty { display: grid; gap: .625rem; justify-items: center; padding: 3.5rem 1.5rem; text-align: center; }
 .empty > .lucide { --icon-size: 2rem; stroke-width: 1.5; color: #94a3b8; } /* 只是装饰，意思都写在下面 */
 .empty h2 { color: var(--second-ink); font-size: 1rem; }
-.empty p { max-width: 30rem; color: var(--ink-mid); font-size: .8125rem; line-height: 1.9; }
+.empty p { max-width: 30rem; color: var(--ink-mid); font-size: .8125rem; line-height: 1.9; word-break: keep-all; overflow-wrap: anywhere; } /* 居中的短句，尽量在标点后面折行 */
 .empty .actions { justify-content: center; margin-top: .5rem; }
 
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .875rem; }
-.metric { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: .125rem .875rem; padding: .625rem 3.25rem .6875rem .875rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.metric { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; align-content: start; gap: .125rem .875rem; padding: .625rem 3.25rem .6875rem .875rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .metric dt { color: var(--ink-mid); font-size: .875rem; }
 .metric dd { color: #0f172a; font-size: 1.25rem; font-weight: 700; line-height: 1.4; }
 .metric dd.is-waiting { color: var(--wait); }
@@ -114,13 +114,15 @@
 
 /* -- 表格 --------------------------------------------------------------------------------- */
 
-.table-scroll { overflow-x: auto; }
+/* 表里面怎么排，只看表自己多宽：有右栏时比页面窄得多。别再看 main 的，实测窗口缩小时 Chrome 不更新 */
+.table-scroll { overflow-x: auto; container: table / inline-size; }
 .panel > .table-scroll:first-child { border-radius: 11px 11px 0 0; } /* 表头有底色，不能盖住面板的圆角 */
 .table { width: 100%; border-collapse: collapse; font-size: .875rem; }
 .table th, .table td { padding: .5rem 1.125rem; text-align: start; }
 .table thead th { background: var(--panel-head); color: var(--second-ink); font-weight: 700; white-space: nowrap; }
 .table tbody tr { border-top: 1px solid var(--line); }
 .table tbody th { font-weight: 500; }
+@container table (width < 34rem) { .table th, .table td { padding-inline: .75rem; } }
 .class-name { display: inline-flex; align-items: center; gap: .5625rem; }
 
 /* -- 表单 --------------------------------------------------------------------------------- */
@@ -136,6 +138,9 @@
 .check { display: flex; align-items: flex-start; gap: .5625rem; min-width: 0; padding-block: .125rem; }
 .check input { margin-top: calc(.75em - .5rem); } /* 和第一行字的中线对齐 */
 .check span { min-width: 0; overflow-wrap: anywhere; }
+.check b, .check small { display: block; }
+.check small { color: var(--muted); font-size: .8125rem; line-height: 1.6; } /* 名字下面的一行说明 */
+.check small.is-error { color: var(--bad-ink); }
 @media (pointer: coarse) { .check { padding-block: .625rem; } }
 
 .number-field { display: grid; gap: .5rem; }
@@ -170,7 +175,7 @@
 
 /* -- 出错了、一闪而过的提示 ----------------------------------------------------------------- */
 
-.banner { display: flex; align-items: flex-start; gap: .5rem; padding: .5625rem .75rem; border: 1px solid var(--second-line); border-radius: 8px; background: var(--second-soft); color: var(--second-ink); font-size: .875rem; }
+.banner { display: flex; align-items: flex-start; gap: .5rem; scroll-margin: .875rem; padding: .5625rem .75rem; border: 1px solid var(--second-line); border-radius: 8px; background: var(--second-soft); color: var(--second-ink); font-size: .875rem; }
 .banner > .lucide { margin-top: .15rem; }
 .banner > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .banner-error { border-color: var(--bad-line); background: var(--bad-soft); color: var(--bad-ink); }
@@ -204,7 +209,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: r
 .dialog-head { display: flex; align-items: flex-start; gap: .75rem; padding: .375rem .5rem .375rem .75rem; border-bottom: 1px solid #e6ebf3; background: var(--panel-head); }
 .dialog-head h1 { flex: 1; min-width: 0; color: #0f172a; font-size: 1.25rem; font-weight: 800; line-height: 1.6; overflow-wrap: anywhere; }
 .dialog-body { padding: 1.25rem; overflow-y: auto; color: var(--ink-mid); font-size: .875rem; line-height: 1.8; }
-.dialog-body > form { display: grid; gap: 1.125rem; }
+.dialog-body > form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.125rem; }
 .dialog-body footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
 .dialog-body * + footer { margin-top: .25rem; }
 .dialog-body footer .muted { flex: 1; font-size: .8125rem; }

@@ -1,15 +1,18 @@
 import { request, upload } from '../shared/api'
+import type { ClassifierChange } from './classifiers'
 import type {
-  Annotation, AutoLabelChoices, AutoLabelInfo, BatchRecord, Box, ClassUsage, DatasetExport, ImageEntry, ImageRef, ImageStatus, Job, MissingProject,
-  Model, Project, ServerFolder, ServerSettings, Session, SplitMode,
+  Annotation, AutoLabelChoices, AutoLabelInfo, BatchRecord, Box, BoxCounts, Classifier, ClassifierList, ClassUsage, DatasetExport, ImageEntry, ImageRef,
+  ImageStatus, Job, MissingProject, Model, Project, ServerFolder, ServerSettings, Session, SplitMode,
 } from './types'
 
 const project = (id: string) => `/api/projects/${id}`
 const image = (id: string, { batch, name }: ImageRef) => `${project(id)}/images/${encodeURIComponent(batch)}/${encodeURIComponent(name)}`
+const classifier = (id: string, name: string) => `${project(id)}/classifiers/${encodeURIComponent(name)}`
 
 export const imageUrl = (id: string, ref: ImageRef) => `${image(id, ref)}/file`
 export const thumbUrl = (id: string, ref: ImageRef) => `${image(id, ref)}/thumb`
 export const downloadUrl = (id: string, name: string) => `${project(id)}/exports/${encodeURIComponent(name)}/download`
+export const classifierDownloadUrl = (id: string, name: string) => `${classifier(id, name)}/download`
 
 // -- 服务 --------------------------------------------------------------------------------------
 
@@ -88,6 +91,20 @@ export const saveAnnotation = (id: string, ref: ImageRef, version: string, statu
     },
   })
 
+// -- 分类器 ------------------------------------------------------------------------------------
+
+export const listClassifiers = (id: string, signal?: AbortSignal) =>
+  request<ClassifierList>(`${project(id)}/classifiers`, { signal, action: '读取分类器' })
+export const createClassifier = (id: string, json: { base_class: number; picked_class: number }) =>
+  request<Classifier>(`${project(id)}/classifiers`, { method: 'POST', json, action: '新建分类器' })
+export const updateClassifier = (id: string, name: string, json: ClassifierChange) =>
+  request<Classifier>(classifier(id, name), { method: 'PATCH', json, action: '改分类器' })
+export const deleteClassifier = (id: string, name: string) => request<null>(classifier(id, name), { method: 'DELETE', action: '删除分类器' })
+export const countBoxes = (id: string, name: string, minSide: number, signal?: AbortSignal) =>
+  request<BoxCounts>(`${classifier(id, name)}/boxes?min_side=${minSide}`, { signal, action: '数框' })
+export const trainClassifier = (id: string, name: string, json: { batches: string[]; min_side: number; flip: boolean }) =>
+  request<Job>(`${classifier(id, name)}/train`, { method: 'POST', json, action: '开始训练' })
+
 // -- 自动标注 ----------------------------------------------------------------------------------
 
 export const getAutoLabel = (id: string, signal?: AbortSignal) =>
@@ -111,7 +128,8 @@ export const settleSuggestions = (id: string, batches: string[], accept: boolean
 
 export const listExports = async (id: string) =>
   (await request<{ exports: DatasetExport[] }>(`${project(id)}/exports`, { action: '读取导出记录' })).exports
-export const startExport = (id: string, json: { batches: string[]; split: SplitMode; val_ratio: number }) =>
+/** merge_classes：把哪个类别并进哪个类别，都是编号，只影响导出来的。 */
+export const startExport = (id: string, json: { batches: string[]; split: SplitMode; val_ratio: number; merge_classes: Record<number, number> }) =>
   request<Job>(`${project(id)}/exports`, { method: 'POST', json, action: '导出' })
 export const deleteExport = (id: string, name: string) =>
   request<null>(`${project(id)}/exports/${encodeURIComponent(name)}`, { method: 'DELETE', action: '删除' })
