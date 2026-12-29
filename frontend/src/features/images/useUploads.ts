@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createBatch, deleteBatch, uploadImage, uploadVideo } from '../../entities/api'
 import { ApiError, errorMessage, isAbort } from '../../shared/api'
-import { useToast } from '../../shared/ui'
+import { useToast } from '../../shared/toast'
 import { useProject } from '../workspace/useProject'
 import type { Collected } from './collect'
 

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type PointerEvent, type Ref } from 'react'
-import { LoaderCircle, Maximize, Maximize2, Minimize2, Minus, Plus } from 'lucide-react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { classColor, classTextColor, className } from '../../entities/classes'
+import { LoaderCircle, Maximize, Maximize2, Minimize2, Minus, Plus } from '../../shared/icons'
+import { isChoosingWord } from '../../shared/keyboard'
+import { TipButton } from '../../shared/tip'
 import { editorBox, type EditorBox } from './editor'
 import {
   HANDLES, boxAt, boxBetween, clamp, contains, fitViewport, isLargeEnough, moveBox, resizeBox, setScale, toFraction, toScreen,
@@ -44,6 +46,8 @@ interface Props {
   onClassMissing: () => void
   /** imageUrl 的画面已经显示出来了。 */
   onShown: () => void
+  /** 浮在画布上面的：出错了要人处理。放在画布里，全屏时也看得到。 */
+  children?: ReactNode
 }
 
 /**
@@ -52,7 +56,7 @@ interface Props {
  */
 export function BoxCanvas({
   ref, imageUrl, boxes, suggested, classes, selectedId, activeClassId, disabled, hideBoxes, onSelect, onChange, onClassMissing,
-  onShown,
+  onShown, children,
 }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
@@ -240,7 +244,7 @@ export function BoxCanvas({
 
   return <div className="canvas" ref={root}>
     <div className={`canvas-surface ${panning || spaceHeld ? 'is-panning' : ''}`} ref={surface}>
-      <img src={imageUrl} alt="正在标注的图片" draggable={false} className={viewport && viewport.scale >= 4 ? 'is-pixelated' : ''}
+      <img src={imageUrl} alt="正在标注的图片" fetchPriority="high" draggable={false} className={viewport && viewport.scale >= 4 ? 'is-pixelated' : ''}
         style={image && viewport
           ? { left: viewport.x, top: viewport.y, width: image.width * viewport.scale, height: image.height * viewport.scale }
           : { visibility: 'hidden' }}
@@ -279,19 +283,20 @@ export function BoxCanvas({
       })}
       {failedUrl === imageUrl
         ? <p className="canvas-note" role="alert">这张图片打不开，文件可能被移动或删除了</p>
-        : !ready && <p className="canvas-note" role="status"><LoaderCircle size={15} className="spin" />正在加载…</p>}
+        : !ready && <p className="canvas-note"><LoaderCircle className="spin" />正在加载…</p>}
     </div>
+    {children && <div className="canvas-alerts">{children}</div>}
     <div className="canvas-zoom" role="group" aria-label="缩放">
-      <button type="button" className="icon-button" aria-label="缩小" title="缩小" onClick={() => zoomTo(scale => scale / 1.4, centre)}><Minus size={16} /></button>
-      <input type="text" inputMode="decimal" aria-label="缩放比例" title="填一个数字，例如 150" disabled={!viewport}
+      <TipButton className="icon-button" label="缩小" onClick={() => zoomTo(scale => scale / 1.4, centre)}><Minus /></TipButton>
+      <input type="text" inputMode="decimal" aria-label="缩放比例" title="填一个数字，例如 150" autoComplete="off" disabled={!viewport}
         value={zoomText ?? (viewport ? `${Math.round(viewport.scale * 100)}%` : '')}
         onChange={event => setZoomText(event.target.value)}
         onFocus={event => event.currentTarget.select()} onBlur={commitZoom}
-        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-      <button type="button" className="icon-button" aria-label="放大" title="放大" onClick={() => zoomTo(scale => scale * 1.4, centre)}><Plus size={16} /></button>
-      <button type="button" className="icon-button" aria-label="适应窗口" title="适应窗口（F）" onClick={fit}><Maximize size={15} /></button>
-      <button type="button" className="icon-button" aria-label={fullscreen ? '退出全屏' : '画布全屏'}
-        title={fullscreen ? '退出全屏（Esc）' : '画布全屏'} onClick={toggleFullscreen}>{fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+        onKeyDown={event => { if (event.key === 'Enter' && !isChoosingWord(event)) event.currentTarget.blur() }} />
+      <TipButton className="icon-button" label="放大" onClick={() => zoomTo(scale => scale * 1.4, centre)}><Plus /></TipButton>
+      <TipButton className="icon-button" label="适应窗口" keys="F" onClick={fit}><Maximize /></TipButton>
+      <TipButton className="icon-button" label={fullscreen ? '退出全屏' : '画布全屏'} onClick={toggleFullscreen}>
+        {fullscreen ? <Minimize2 /> : <Maximize2 />}</TipButton>
     </div>
   </div>
 }

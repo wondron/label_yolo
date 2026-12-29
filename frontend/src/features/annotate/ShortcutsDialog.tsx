@@ -1,4 +1,4 @@
-import { Dialog } from '../../shared/ui'
+import { Dialog } from '../../shared/dialog'
 
 const GROUPS: readonly { title: string; keys: readonly (readonly [string, string])[] }[] = [
   { title: '画框', keys: [
@@ -30,8 +30,9 @@ const GROUPS: readonly { title: string; keys: readonly (readonly [string, string
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return <Dialog title="快捷键" onClose={onClose} wide>
-    <div className="shortcuts">{GROUPS.map(({ title, keys }) => <section key={title}>
-      <h3>{title}</h3>
+    {/* 焦点放在内容上：一打开就能用上下键往下看 */}
+    <div className="shortcuts" tabIndex={-1} data-autofocus>{GROUPS.map(({ title, keys }) => <section key={title}>
+      <h2>{title}</h2>
       <dl>{keys.map(([key, what]) => <div key={key}><dt><kbd>{key}</kbd></dt><dd>{what}</dd></div>)}</dl>
     </section>)}</div>
   </Dialog>

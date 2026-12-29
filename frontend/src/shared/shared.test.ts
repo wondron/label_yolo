@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { classColor, parseClassLines } from '../entities/classes'
 import { formatBytes, formatDuration, formatTime, percent } from './format'
+import { isChoosingWord } from './keyboard'
 import { formatRoute, parseRoute } from './route'
 
 describe('页面的地址', () => {
@@ -33,5 +34,12 @@ describe('给人看的数字', () => {
     const now = new Date(2026, 11, 26)
     expect(formatTime(new Date(2026, 11, 26, 9, 5).toISOString(), now)).toBe('12-26 09:05')
     expect(formatTime(new Date(2025, 0, 2, 3, 4).toISOString(), now)).toBe('2025-01-02 03:04')
+  })
+})
+
+describe('输入法', () => {
+  const press = (isComposing: boolean, keyCode: number) => isChoosingWord({ nativeEvent: { isComposing }, keyCode } as Parameters<typeof isChoosingWord>[0])
+  it('选字的那一下回车不算按给页面的，Safari 里也一样', () => {
+    expect([press(true, 229), press(false, 229), press(false, 13)]).toEqual([true, true, false])
   })
 })

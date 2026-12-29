@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Copy, Download, Trash2 } from 'lucide-react'
 import { deleteExport, downloadUrl, listExports, startExport } from '../../entities/api'
 import { classColor, className } from '../../entities/classes'
 import { isActive, type DatasetExport, type SplitMode } from '../../entities/types'
 import { errorMessage } from '../../shared/api'
 import { copyText } from '../../shared/clipboard'
+import { ConfirmDialog } from '../../shared/dialog'
 import { formatCount, formatTime } from '../../shared/format'
-import { Banner, ConfirmDialog, useToast } from '../../shared/ui'
+import { Copy, Download, LoaderCircle, PackageCheck, Trash2 } from '../../shared/icons'
+import { TipButton } from '../../shared/tip'
+import { useToast } from '../../shared/toast'
+import { Banner, Empty, Note, NumberField, Panel } from '../../shared/ui'
+import { BatchPicker } from '../workspace/BatchPicker'
 import { useProject } from '../workspace/useProject'
 
 const SPLITS: readonly { value: SplitMode; name: string; what: string }[] = [
@@ -49,33 +53,34 @@ export function ExportsPage() {
   }
 
   return <>
-    <section className="block">
-      <h2>导出 YOLO 数据集</h2>
-      <p>只导出标好的图片。得到标准的 YOLO 目录（data.yaml、images、labels、classes.txt），解压就能训练。</p>
-      {candidates.length === 0 ? <p className="muted">还没有标好的图片。{waiting > 0 && `模型标的 ${formatCount(waiting)} 张，确认了才算标好。`}</p> : <>
-        <h3>哪些图片</h3>
-        <ul className="checklist">{candidates.map(batch => <li key={batch.key}><label>
-          <input type="checkbox" checked={!skipped.has(batch.key)} onChange={event => setSkipped(current => {
-            const next = new Set(current)
-            if (event.target.checked) next.delete(batch.key)
-            else next.add(batch.key)
-            return next
-          })} /><span>{batch.name}</span><small>{formatCount(batch.counts.done)} 张标好了</small></label></li>)}</ul>
-        <h3>怎么分训练集和验证集</h3>
-        <ul className="splits">{SPLITS.map(({ value, name, what }) => <li key={value}><label>
-          <input type="radio" name="split" checked={mode === value} onChange={() => setSplit(value)} /><span><b>{name}</b><small>{what}</small></span></label></li>)}</ul>
-        <label className="inline-field">验证集占 <input type="text" inputMode="decimal" value={ratio} aria-invalid={!valid} aria-label="验证集占百分之几" onChange={event => setRatio(event.target.value)} /> %</label>
-        {waiting > 0 && <p className="is-waiting">还有 {formatCount(waiting)} 张模型标的等你确认，这次不会导出。</p>}
-        <button type="button" className="button button-primary" disabled={busy || Boolean(running) || total < 2 || !valid || classes.length === 0} onClick={() => void start()}>
-          {running ? `正在导出，${running.done} / ${running.total}` : `导出 ${formatCount(total)} 张`}</button>
-        {total === 1 && <p className="muted">至少要有 2 张标好的，才分得出训练集和验证集。</p>}
-      </>}
-      {error && <Banner kind="error">{error}</Banner>}
-    </section>
-    {exports && exports.length > 0 && <section className="block">
-      <h2>导出过的</h2>
-      <ul className="exports">{exports.map(entry => <ExportRow key={entry.name} entry={entry} onDeleted={load} />)}</ul>
-    </section>}
+    {error && <Banner kind="error" onDismiss={() => setError(null)}>{error}</Banner>}
+    <div className="columns">
+      <div className="column">
+        <BatchPicker title="导出哪些图片" batches={candidates} skipped={skipped} onChange={setSkipped} detail={({ counts }) => <>标好 {formatCount(counts.done)}</>}>
+          <Empty icon={PackageCheck} title="还没有标好的图片"><p>标好几张，就能在这里变成 YOLO 数据集。{waiting > 0 && `模型标的 ${formatCount(waiting)} 张，确认了才算标好。`}</p></Empty>
+        </BatchPicker>
+        {exports && exports.length > 0 && <Panel title="导出过的" side={<span className="muted">最近的在前</span>}>
+          <ul className="exports">{exports.map(entry => <ExportRow key={entry.name} entry={entry} onDeleted={load} />)}</ul>
+        </Panel>}
+      </div>
+
+      <Panel title="导出设置">
+        <div className="panel-body">
+          <fieldset className="splits"><legend>怎么分训练集和验证集</legend>
+            {SPLITS.map(({ value, name, what }) => <label key={value} className="check">
+              <input type="radio" name="split" checked={mode === value} onChange={() => setSplit(value)} /><span><b>{name}</b><small>{what}</small></span></label>)}
+          </fieldset>
+        </div>
+        <div className="panel-body is-next">
+          <NumberField label="验证集占" unit="%" text={ratio} min={1} max={50} step={1} note="验证集不拿来训练，用来看模型准不准。" onChange={setRatio} />
+          {waiting > 0 && candidates.length > 0 && <p className="is-waiting">还有 {formatCount(waiting)} 张模型标的等你确认，这次不会导出。</p>}
+          <button type="button" className="button button-primary" disabled={busy || Boolean(running) || total < 2 || !valid || classes.length === 0} onClick={() => void start()}>
+            {running ? <><LoaderCircle className="spin" />正在导出，{running.done} / {running.total}</> : <><PackageCheck />{total > 0 ? `导出 ${formatCount(total)} 张` : '导出'}</>}</button>
+          {total < 2 && !running && <p className="muted">至少要有 2 张标好的，才分得出训练集和验证集。</p>}
+        </div>
+      </Panel>
+    </div>
+    <Note>只导出标好的图片。得到标准的 YOLO 目录（data.yaml、images、labels、classes.txt），解压就能训练。</Note>
   </>
 }
 
@@ -90,20 +95,20 @@ function ExportRow({ entry, onDeleted }: { entry: DatasetExport; onDeleted: () =
 
   return <li>
     <div className="export-head">
-      <b>{entry.name}</b><time>{formatTime(entry.created_at)}</time>
-      <a className="button" href={downloadUrl(project.id, entry.name)} download><Download size={16} />下载 zip</a>
-      <button type="button" className="icon-button" aria-label={`删除「${entry.name}」`} title="删除" onClick={() => setAsking(true)}><Trash2 size={16} /></button>
+      <h3>{entry.name}</h3><time dateTime={entry.created_at}>{formatTime(entry.created_at)}</time>
+      <a className="button button-small" href={downloadUrl(project.id, entry.name)} download><Download />下载 zip</a>
+      <TipButton className="icon-button is-danger" label={`删除「${entry.name}」`} tip="删除" onClick={() => setAsking(true)}><Trash2 /></TipButton>
     </div>
-    <table className="table export-table">
-      <thead><tr><th /><th>图片</th><th>没有目标的</th>{ids.map(id => <th key={id}><span className="class-name"><i style={{ background: classColor(id) }} />{className(entry.classes, id)}</span></th>)}</tr></thead>
+    <div className="table-scroll"><table className="table">
+      <thead><tr><th /><th>图片</th><th>没有目标的</th>{ids.map(id => <th key={id}><span className="class-name"><i className="swatch" style={{ background: classColor(id) }} />{className(entry.classes, id)}</span></th>)}</tr></thead>
       <tbody>{([['训练', entry.train], ['验证', entry.val]] as const).map(([name, subset]) => <tr key={name}>
-        <th>{name}</th><td>{formatCount(subset.images)}</td><td>{formatCount(subset.backgrounds)}</td>
+        <th scope="row">{name}</th><td>{formatCount(subset.images)}</td><td>{formatCount(subset.backgrounds)}</td>
         {ids.map(id => <td key={id}>{formatCount(subset.boxes[id] ?? 0)}</td>)}</tr>)}</tbody>
-    </table>
+    </table></div>
     {unseen.length > 0 && <p className="is-waiting">验证集里没有「{unseen.map(id => className(entry.classes, id)).join('」「')}」，看不出模型对它们准不准。多标一些，或者换一种分法。</p>}
-    <div className="export-path"><span className="muted">在服务器上：</span><code>{yaml}</code>
-      <button type="button" className="icon-button" aria-label="复制 data.yaml 的路径" title="复制"
-        onClick={() => void copyText(yaml).then(copied => toast(copied ? '复制好了' : '没复制成，请手动选中复制', copied ? 'done' : 'error'))}><Copy size={15} /></button></div>
+    <p className="export-path"><span className="muted">在服务器上</span><code>{yaml}</code>
+      <TipButton className="icon-button" label="复制 data.yaml 的路径"
+        onClick={() => void copyText(yaml).then(copied => toast(copied ? '复制好了' : '没复制成，请手动选中复制', copied ? 'done' : 'error'))}><Copy /></TipButton></p>
     {asking && <ConfirmDialog title="删除这次导出" action="删除" onClose={() => setAsking(false)}
       onConfirm={async () => { await deleteExport(project.id, entry.name); await onDeleted() }}>
       <p>只删服务器上导出的这一份，项目里的图片和标注都在，随时能再导出。</p>

@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Trash2, Upload } from 'lucide-react'
 import { addClasses, deleteModel, getAutoLabel, saveChoices, settleSuggestions, startAutoLabel, uploadModel } from '../../entities/api'
 import { classColor } from '../../entities/classes'
 import { isActive, type AutoLabelChoices, type Batch, type Model } from '../../entities/types'
 import { errorMessage, isAbort } from '../../shared/api'
+import { ConfirmDialog } from '../../shared/dialog'
 import { formatBytes, formatCount, formatTime } from '../../shared/format'
+import { LoaderCircle, Trash2, Upload, WandSparkles } from '../../shared/icons'
 import { useRoute } from '../../shared/route'
-import { Banner, ConfirmDialog, Progress, useToast } from '../../shared/ui'
+import { TipButton } from '../../shared/tip'
+import { useToast } from '../../shared/toast'
+import { Banner, Empty, Note, NumberField, Panel, Progress } from '../../shared/ui'
+import { BatchPicker } from '../workspace/BatchPicker'
 import { useProject } from '../workspace/useProject'
 import { matchClasses } from './mapping'
 
 const isConfidence = (value: number) => value >= 0.01 && value <= 0.99
 
 export function AutoLabelPage() {
-  const { project, classes, batches, jobs, watch, refresh, setClasses } = useProject()
+  const { project, classes, batches, images, jobs, watch, refresh, setClasses } = useProject()
+  const [, navigate] = useRoute()
   const toast = useToast()
   const [models, setModels] = useState<Model[] | null>(null)
   const [choices, setChoices] = useState<AutoLabelChoices>({ model: null, confidence: 0.25, class_map: {} })
@@ -21,6 +26,8 @@ export function AutoLabelPage() {
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
   const [sending, setSending] = useState<number | null>(null)
   const [doomed, setDoomed] = useState<Model | null>(null)
+  /** 要一次定下来的那一批：全部确认，或者全部不要。 */
+  const [asking, setAsking] = useState<{ batch: Batch; accept: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const file = useRef<HTMLInputElement>(null)
@@ -63,13 +70,13 @@ export function AutoLabelPage() {
     setSending(null)
   }
 
-  const waiting = (batch: Batch) => batch.counts.pending + batch.counts.suggested
-  const candidates = batches.filter(batch => waiting(batch) > 0)
+  const open = (batch: Batch) => batch.counts.pending + batch.counts.suggested
+  const candidates = batches.filter(batch => open(batch) > 0)
   const targets = candidates.filter(batch => !skipped.has(batch.key))
   const validLevel = isConfidence(Number(confidence))
   const covered = new Set(Object.values(mapping).filter(id => id !== null))
   const uncovered = classes.filter((_, id) => !covered.has(id))
-  const total = targets.reduce((sum, batch) => sum + waiting(batch), 0)
+  const total = targets.reduce((sum, batch) => sum + open(batch), 0)
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -86,105 +93,102 @@ export function AutoLabelPage() {
     watch(await startAutoLabel(project.id, { ...choices, batches: targets.map(batch => batch.key) }))
   })
 
-  return <>
-    <section className="block">
-      <h2>模型</h2>
-      <p>让训练过的模型先标一遍，你来确认和改错，比从头画快得多。要用 ultralytics 导出的 ONNX 检测模型：<code>yolo export model=best.pt format=onnx</code></p>
-      {error && <Banner kind="error">{error}</Banner>}
-      {models && models.length > 0 && <ul className="models">{models.map(entry => <li key={entry.name}>
-        <label><input type="radio" name="model" checked={entry.name === choices.model} disabled={entry.problem !== null} onChange={() => choose({ ...choices, model: entry.name })} />
-          <b>{entry.name}</b><small>{formatBytes(entry.size_bytes)}，{entry.classes.length} 类，{formatTime(entry.added_at)}</small></label>
-        {entry.problem && <span className="is-error">{entry.problem}</span>}
-        <button type="button" className="icon-button" aria-label={`删除模型「${entry.name}」`} title="删除" disabled={running?.subject === entry.name} onClick={() => setDoomed(entry)}><Trash2 size={16} /></button>
-      </li>)}</ul>}
-      {sending === null
-        ? <button type="button" className={`button ${models?.length === 0 ? 'button-primary' : ''}`} onClick={() => file.current?.click()}><Upload size={16} />上传模型</button>
-        : <Progress value={sending} label="模型上传进度" />}
-      <input ref={file} type="file" accept=".onnx,.pt" hidden aria-label="模型文件" onChange={event => {
-        const selected = event.target.files?.[0]
-        event.target.value = ''
-        if (selected) void send(selected)
-      }} />
-    </section>
-
-    {model && <section className="block">
-      <h2>用「{model.name}」标</h2>
-      <h3>模型的类别对应项目的哪个类别</h3>
-      <table className="table mapping"><tbody>{model.classes.map(name => <tr key={name}>
-        <td>{name}</td>
-        <td><span className="class-name">{mapping[name] !== null && <i style={{ background: classColor(mapping[name]) }} />}
-          <select aria-label={`模型的「${name}」对应`} value={mapping[name] ?? ''}
-            onChange={event => choose({ ...choices, class_map: { ...choices.class_map, [name]: event.target.value === '' ? null : Number(event.target.value) } })}>
-            <option value="">不要</option>
-            {classes.map((other, id) => <option key={id} value={id}>{other}</option>)}
-          </select></span></td>
-      </tr>)}</tbody></table>
-      {classes.length === 0 && <button type="button" className="button" disabled={busy}
-        onClick={() => void run(async () => setClasses(await addClasses(project.id, model.classes)))}>项目还没有类别，照模型的加上</button>}
-      {covered.size > 0 && uncovered.length > 0 && <p className="is-waiting">
-        模型不会标「{uncovered.slice(0, 5).join('」「')}」{uncovered.length > 5 && `等 ${uncovered.length} 类`}：上面没有哪一行选了{uncovered.length > 1 ? '它们' : '它'}。</p>}
-
-      <label className="inline-field">把握至少 <input type="text" inputMode="decimal" value={confidence} aria-invalid={!validLevel} aria-label="置信度" onChange={event => {
-        const text = event.target.value
-        setConfidence(text)
-        if (isConfidence(Number(text))) choose({ ...choices, confidence: Number(text) })
-      }} />
-        <span className="muted">0 到 1。调低会多标出一些，漏的少、错的多</span></label>
-
-      <h3>标哪些图片</h3>
-      {candidates.length === 0 ? <p className="muted">{batches.some(batch => batch.counts.total > 0)
-        ? '没有要标的图片：都已经标过或跳过了。' : '还没有图片，先到「图片」页导入。'}</p>
-        : <ul className="checklist">{candidates.map(batch => <li key={batch.key}><label>
-          <input type="checkbox" checked={!skipped.has(batch.key)} onChange={event => setSkipped(current => {
-            const next = new Set(current)
-            if (event.target.checked) next.delete(batch.key)
-            else next.add(batch.key)
-            return next
-          })} /><span>{batch.name}</span><small>{formatCount(waiting(batch))} 张没标</small></label></li>)}</ul>}
-      <p className="muted">你标过的、跳过的图片不会动。模型标出来的框等你确认以后才算数，才会导出。</p>
-      <button type="button" className="button button-primary" disabled={busy || Boolean(running) || total === 0 || !validLevel || covered.size === 0}
-        onClick={() => void start()}>{running ? `正在标，${running.done} / ${running.total}` : total > 0 ? `开始标 ${formatCount(total)} 张` : '开始标'}</button>
-      {covered.size === 0 && classes.length > 0 && <p className="is-error">至少要对应一个类别。</p>}
-    </section>}
-
-    <Waiting batches={batches.filter(batch => batch.counts.suggested > 0)} onDone={refresh} />
-    {doomed && <ConfirmDialog title={`删除模型「${doomed.name}」`} action="删除模型" onClose={() => setDoomed(null)}
-      onConfirm={async () => { await deleteModel(project.id, doomed.name); await load() }}>
-      <p>从服务器上删掉这个模型文件。它标过的图片不受影响。</p>
-    </ConfirmDialog>}
-  </>
-}
-
-/** 模型标过、等人确认的。 */
-function Waiting({ batches, onDone }: { batches: readonly Batch[]; onDone: () => Promise<void> }) {
-  const { project, images } = useProject()
-  const [, navigate] = useRoute()
-  const toast = useToast()
-  const [asking, setAsking] = useState<{ batch: Batch; accept: boolean } | null>(null)
-  if (batches.length === 0) return null
-
   function review(batch: Batch) {
     const first = images.find(image => image.batch === batch.key && image.status === 'suggested')
     if (first) navigate({ tab: 'annotate', image: `${first.batch}/${first.name}` })
   }
 
-  return <section className="block">
-    <h2>等你确认的</h2>
-    <ul className="waiting">{batches.map(batch => <li key={batch.key}>
-      <b>{batch.name}</b><span className="is-waiting">{formatCount(batch.counts.suggested)} 张</span>
-      <button type="button" className="button" onClick={() => review(batch)}>一张张看</button>
-      <button type="button" className="text-button" onClick={() => setAsking({ batch, accept: true })}>全部确认</button>
-      <button type="button" className="text-button" onClick={() => setAsking({ batch, accept: false })}>全部不要</button>
-    </li>)}</ul>
+  function level(text: string) {
+    setConfidence(text)
+    if (isConfidence(Number(text))) choose({ ...choices, confidence: Number(text) })
+  }
+
+  const hint = !model ? '先选一个模型'
+    : covered.size === 0 ? classes.length > 0 ? '先在「类别对应」里选好要标的类别' : '项目还没有类别，先加上'
+      : total === 0 ? '没有要标的图片' : null
+
+  return <>
+    {error && <Banner kind="error" onDismiss={() => setError(null)}>{error}</Banner>}
+    <div className="columns">
+      <div className="column">
+        <BatchPicker title="标哪些图片" batches={candidates} skipped={skipped} onChange={setSkipped}
+          detail={({ counts }) => <>
+            {counts.pending > 0 && <span>没标 {formatCount(counts.pending)}</span>}
+            {counts.suggested > 0 && <span className="is-waiting">待确认 {formatCount(counts.suggested)}</span>}
+          </>}
+          actions={batch => batch.counts.suggested > 0 && <span className="checklist-actions">
+            <button type="button" className="text-button" aria-label={`一张张看「${batch.name}」`} onClick={() => review(batch)}>一张张看</button>
+            <button type="button" className="text-button" aria-label={`全部确认「${batch.name}」`} onClick={() => setAsking({ batch, accept: true })}>全部确认</button>
+            <button type="button" className="text-button" aria-label={`全部不要「${batch.name}」`} onClick={() => setAsking({ batch, accept: false })}>全部不要</button>
+          </span>}>
+          <p className="panel-body muted">{batches.some(batch => batch.counts.total > 0) ? '没有要标的图片：都已经标过或跳过了。' : '还没有图片，先到「图片」页导入。'}</p>
+        </BatchPicker>
+
+        <Panel title="类别对应" side={model && <span className="muted">选了「不要」的不标</span>}>
+          {model ? <>
+            <div className="table-scroll"><table className="table mapping">
+              <thead><tr><th>模型里的类别</th><th>标成项目的</th></tr></thead>
+              <tbody>{model.classes.map(name => <tr key={name}>
+                <td>{name}</td>
+                <td><span className="class-name">
+                  <i className={`swatch ${mapping[name] === null ? 'is-none' : ''}`} style={mapping[name] === null ? undefined : { background: classColor(mapping[name]) }} />
+                  <select aria-label={`模型的「${name}」对应`} value={mapping[name] ?? ''}
+                    onChange={event => choose({ ...choices, class_map: { ...choices.class_map, [name]: event.target.value === '' ? null : Number(event.target.value) } })}>
+                    <option value="">不要</option>
+                    {classes.map((other, id) => <option key={id} value={id}>{other}</option>)}
+                  </select></span></td>
+              </tr>)}</tbody>
+            </table></div>
+            {classes.length === 0 && <div className="panel-foot"><button type="button" className="button" disabled={busy}
+              onClick={() => void run(async () => setClasses(await addClasses(project.id, model.classes)))}>项目还没有类别，照模型的加上</button></div>}
+            {covered.size > 0 && uncovered.length > 0 && <p className="panel-foot is-waiting">
+              模型不会标「{uncovered.slice(0, 5).join('」「')}」{uncovered.length > 5 && `等 ${uncovered.length} 类`}：上面没有哪一行选了{uncovered.length > 1 ? '它们' : '它'}。</p>}
+          </> : <Empty icon={WandSparkles} title="先选一个模型"><p>模型认得哪些类别、各自对应项目的哪一类，选好模型以后在这里看。</p></Empty>}
+        </Panel>
+      </div>
+
+      <Panel title="模型">
+        <div className="panel-body">
+          {models && models.length > 0 && <ul className="models">{models.map(entry => <li key={entry.name}>
+            <label className="check"><input type="radio" name="model" checked={entry.name === choices.model} disabled={entry.problem !== null} onChange={() => choose({ ...choices, model: entry.name })} />
+              <span><b>{entry.name}</b><small>{formatBytes(entry.size_bytes)}，{entry.classes.length} 类，{formatTime(entry.added_at)}</small>
+                {entry.problem && <small className="is-error">{entry.problem}</small>}</span></label>
+            <TipButton className="icon-button is-danger" label={`删除模型「${entry.name}」`} tip="删除" why={running?.subject === entry.name ? '正在用它标，做完才能删' : null} onClick={() => setDoomed(entry)}><Trash2 /></TipButton>
+          </li>)}</ul>}
+          {models?.length === 0 && <p>让训练过的模型先标一遍，你来确认和改错，比从头画快得多。</p>}
+          {sending === null
+            ? <button type="button" className={`button ${models?.length === 0 ? 'button-primary' : ''}`} onClick={() => file.current?.click()}><Upload />上传模型</button>
+            : <div className="sending"><Progress value={sending} label="模型上传进度" /><span className="muted">正在上传 {Math.floor(sending * 100)}%</span></div>}
+          <input ref={file} type="file" accept=".onnx,.pt" hidden aria-label="模型文件" onChange={event => {
+            const selected = event.target.files?.[0]
+            event.target.value = ''
+            if (selected) void send(selected)
+          }} />
+          <p className="muted">要 ultralytics 导出的 ONNX 检测模型：<code>yolo export model=best.pt format=onnx</code></p>
+        </div>
+        <div className="panel-body is-next">
+          <NumberField label="置信度" text={confidence} min={0.01} max={0.99} step={0.01} note="低于它的框不要。调低会多标出一些：漏的少，错的多。" onChange={level} />
+          <button type="button" className="button button-primary" disabled={busy || Boolean(running) || hint !== null || !validLevel} onClick={() => void start()}>
+            {running ? <><LoaderCircle className="spin" />正在标，{running.done} / {running.total}</> : <><WandSparkles />{total > 0 ? `开始标 ${formatCount(total)} 张` : '开始标'}</>}</button>
+          {hint && !running && models && <p className="muted">{hint}</p>}
+        </div>
+      </Panel>
+    </div>
+    <Note>你标过的、跳过的图片不会动，待确认的会重新标。模型标的框等你确认以后才算数，才会导出：到「标注」页一张张看，都对按 <kbd>S</kbd>，有错直接改。</Note>
+
+    {doomed && <ConfirmDialog title={`删除模型「${doomed.name}」`} action="删除模型" onClose={() => setDoomed(null)}
+      onConfirm={async () => { await deleteModel(project.id, doomed.name); await load() }}>
+      <p>从服务器上删掉这个模型文件。它标过的图片不受影响。</p>
+    </ConfirmDialog>}
     {asking && <ConfirmDialog title={asking.accept ? '不看了，全部确认' : '模型标的全部不要'} action={asking.accept ? '全部确认' : '全部不要'} onClose={() => setAsking(null)}
       onConfirm={async () => {
         const { images: count } = await settleSuggestions(project.id, [asking.batch.key], asking.accept)
         toast(asking.accept ? `确认了 ${count} 张` : `清掉了 ${count} 张`)
-        await onDone()
+        await refresh()
       }}>
       <p>{asking.accept
         ? `「${asking.batch.name}」里模型标的 ${formatCount(asking.batch.counts.suggested)} 张会直接算标好，有标错的也会进数据集。`
         : `「${asking.batch.name}」里模型标的 ${formatCount(asking.batch.counts.suggested)} 张变回没标过。你自己标的不动。`}</p>
     </ConfirmDialog>}
-  </section>
+  </>
 }

@@ -39,7 +39,7 @@ export async function login(page: Page) {
   await page.goto('/')
   await page.getByLabel('访问密码').fill(PASSWORD)
   await page.getByRole('button', { name: '登录' }).click()
-  await expect(page.getByRole('heading', { name: 'YOLO 标注' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '全部项目', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: '新建项目' })).toBeVisible()
 }
 
@@ -49,7 +49,7 @@ export async function openProject(page: Page, name: string, classes: string[], t
   expect(response.status()).toBe(201)
   const { id } = await response.json() as { id: string }
   await page.goto(`/#/p/${id}/${tab}`)
-  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+  await expect(page.locator('.nav-head b')).toHaveText(name)
   return id
 }
 

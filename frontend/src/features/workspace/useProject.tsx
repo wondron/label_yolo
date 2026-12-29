@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { getProject, getSettings, listBatches, listClasses, listImages, listJobs } from '../../entities/api'
 import { imageId, isActive, type Batch, type BatchRecord, type ImageEntry, type Job, type Project, type ServerSettings } from '../../entities/types'
 import { ApiError, errorMessage, isAbort } from '../../shared/api'
-import { useToast } from '../../shared/ui'
+import { useToast } from '../../shared/toast'
 import { withCounts } from './counts'
 
 interface ProjectState {
@@ -19,6 +19,8 @@ interface ProjectState {
   setClasses: (names: string[]) => void
   /** 重新读图片、批次和类别。 */
   refresh: () => Promise<void>
+  /** 人点了重新读取：连不连得上也马上看一眼，不等下一次轮询。 */
+  reread: () => Promise<void>
   /** 换到别的页时用：有一会儿没读了才重新读，别人可能也在标。 */
   catchUp: () => void
   /** 刚交了一个任务：马上显示出来，不等下一次轮询。 */
@@ -43,10 +45,13 @@ const IDLE_POLL_MS = 10_000
 /** 图片列表最快隔多久重新读一次。 */
 const REFRESH_MS = 3000
 
+/** 第一次读就没读到。offline：是连不上，不是服务器说不行，会自己一直重试。 */
+export interface OpenFailure { text: string; offline: boolean }
+
 export function ProjectProvider({ projectId, fallback, children }: {
   projectId: string
   /** 还没读到，或者打不开时显示什么。 */
-  fallback: (error: string | null) => ReactNode
+  fallback: (failed: OpenFailure | null, retry: () => void) => ReactNode
   children: ReactNode
 }) {
   const toast = useToast()
@@ -56,7 +61,7 @@ export function ProjectProvider({ projectId, fallback, children }: {
   const [images, setImages] = useState<ImageEntry[] | null>(null)
   const [jobs, setJobs] = useState<Job[]>([])
   const [offline, setOffline] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [failed, setFailed] = useState<OpenFailure | null>(null)
   const withClassIds = useRef(false)
   /** 就地改过的图片，和改的时刻：在那之前发出去的读取，带回来的是旧样子。 */
   const patched = useRef(new Map<string, { at: number; entry: ImageEntry }>())
@@ -91,6 +96,7 @@ export function ProjectProvider({ projectId, fallback, children }: {
 
   // 第一次读
   const [attempt, setAttempt] = useState(0)
+  const retry = useCallback(() => setAttempt(value => value + 1), [])
   useEffect(() => {
     const controller = new AbortController()
     let timer = 0
@@ -98,16 +104,15 @@ export function ProjectProvider({ projectId, fallback, children }: {
       if (controller.signal.aborted) return
       setProject(found)
       setSettings(server)
-      setError(null)
+      setFailed(null)
     }).catch(failure => {
       if (isAbort(failure) || controller.signal.aborted) return
-      setError(errorMessage(failure))
-      if (!(failure instanceof ApiError) || failure.status === null || failure.status >= 500) {
-        timer = window.setTimeout(() => setAttempt(value => value + 1), 3000)
-      }
+      const unreachable = !(failure instanceof ApiError) || failure.status === null || failure.status >= 500
+      setFailed({ text: errorMessage(failure), offline: unreachable })
+      if (unreachable) timer = window.setTimeout(retry, 3000)
     })
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [projectId, refresh, attempt])
+  }, [projectId, refresh, attempt, retry])
 
   // 看着后台任务
   const known = useRef<readonly Job[]>([])
@@ -155,6 +160,11 @@ export function ProjectProvider({ projectId, fallback, children }: {
     void poll()
     return () => { stopped = true; window.clearTimeout(timer) }
   }, [projectId, receive])
+
+  const reread = useCallback(async () => {
+    wake.current()
+    await refresh()
+  }, [refresh])
 
   const catchUp = useCallback(() => {
     if (performance.now() - lastRefresh.current > REFRESH_MS) refresh().catch(() => {}) // 没读到就先用手上的
@@ -208,8 +218,8 @@ export function ProjectProvider({ projectId, fallback, children }: {
   const counted = useMemo(() => withCounts(batches, images ?? []), [batches, images])
   const state = useMemo<ProjectState | null>(() => project && settings && images && {
     project, settings, classes: project.classes, batches: counted, images, jobs, offline,
-    setProject, setClasses, refresh, catchUp, watch, patchImage, dropImages, needClassIds,
-  }, [project, settings, counted, images, jobs, offline, setClasses, refresh, catchUp, watch, patchImage, dropImages, needClassIds])
+    setProject, setClasses, refresh, reread, catchUp, watch, patchImage, dropImages, needClassIds,
+  }, [project, settings, counted, images, jobs, offline, setClasses, refresh, reread, catchUp, watch, patchImage, dropImages, needClassIds])
 
-  return state ? <Context.Provider value={state}>{children}</Context.Provider> : <>{fallback(error)}</>
+  return state ? <Context.Provider value={state}>{children}</Context.Provider> : <>{fallback(failed, retry)}</>
 }

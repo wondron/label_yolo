@@ -1,13 +1,15 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ArrowLeft, ArrowRight, Ban, Check, Copy, LoaderCircle, Redo2, SquareDashed, TriangleAlert, Undo2, WandSparkles,
-} from 'lucide-react'
 import { deleteImages, detectImage, getAnnotation, getAutoLabel, imageUrl } from '../../entities/api'
-import { imageId, type ImageEntry } from '../../entities/types'
+import { imageId, type ImageEntry, type ImageStatus } from '../../entities/types'
 import { errorMessage } from '../../shared/api'
+import { ConfirmDialog } from '../../shared/dialog'
 import { formatCount } from '../../shared/format'
+import {
+  ArrowLeft, ArrowRight, Ban, Check, CloudUpload, Copy, Images, LoaderCircle, Redo2, SquareDashed, TriangleAlert, Undo2, WandSparkles,
+} from '../../shared/icons'
 import { useRoute } from '../../shared/route'
-import { Banner, ConfirmDialog, Empty } from '../../shared/ui'
+import { TipButton } from '../../shared/tip'
+import { Banner, Empty } from '../../shared/ui'
 import { useProject } from '../workspace/useProject'
 import { BoxCanvas, type BoxCanvasHandle } from './BoxCanvas'
 import { ClassPanel } from './ClassPanel'
@@ -20,6 +22,14 @@ import type { SaveState } from './saver'
 import { useSession } from './useSession'
 
 const SAVE_TEXT: Record<SaveState['kind'], string> = { saved: '已保存', unsaved: '等一下就存', saving: '正在保存…', failed: '没存上' }
+
+/** 画布下面那一行，没有别的要说时说这张图现在算什么。 */
+const STATUS_TEXT: Record<ImageStatus, string> = {
+  pending: '还没标：按住拖动画框，没有目标就按 N',
+  suggested: '模型标的，等你确认：都对按 S，有错直接改，改完就算标好',
+  done: '标好了',
+  skipped: '这张跳过了，不会导出',
+}
 
 /** 确认、无目标、跳过都会接着去下一张：连按两下时，第二下不能把还没看清的下一张也定了。 */
 const MIN_LOOK_MS = 250
@@ -76,6 +86,7 @@ export function AnnotatePage({ visible }: {
   const counts = useMemo(() => countByStatus(images, listFilter), [images, listFilter])
   const at = useMemo(() => shown.findIndex(image => imageId(image) === id), [shown, id])
   const next = at >= 0 ? shown[at + 1] : undefined
+  const batchNames = useMemo(() => batches.length > 1 && listFilter.batch === null ? new Map(batches.map(({ key, name }) => [key, name])) : null, [batches, listFilter.batch])
 
   const session = useSession(project.id, id, (savedId, now) => patchImage(savedId, {
     status: now.status, has_boxes: now.boxes.length > 0, class_ids: [...new Set(now.boxes.map(box => box.class_id))].sort((a, b) => a - b),
@@ -106,7 +117,12 @@ export function AnnotatePage({ visible }: {
 
   // 下一张多半用得到，先让浏览器取回来
   const nextUrl = snapshot && next ? imageUrl(project.id, next) : null
-  useEffect(() => { if (nextUrl) new Image().src = nextUrl }, [nextUrl])
+  useEffect(() => {
+    if (!nextUrl) return
+    const image = new Image()
+    image.fetchPriority = 'low' // 不和正在看的这张抢
+    image.src = nextUrl
+  }, [nextUrl])
 
   // -- 换图 ----------------------------------------------------------------------------------
 
@@ -277,7 +293,7 @@ export function AnnotatePage({ visible }: {
   // -- 键盘 ----------------------------------------------------------------------------------
 
   function onKey(event: KeyboardEvent) {
-    if (!visible || event.defaultPrevented || isTyping(event.target) || document.querySelector('dialog[open], .login')) return
+    if (!visible || event.defaultPrevented || isTyping(event.target) || document.querySelector('dialog[open]')) return
     const key = event.key.toLowerCase()
     const command = event.ctrlKey || event.metaKey
     const run = (action: () => void) => { event.preventDefault(); action() }
@@ -325,60 +341,68 @@ export function AnnotatePage({ visible }: {
   // -- 画面 ----------------------------------------------------------------------------------
 
   if (!current || id === null) {
-    return <Empty title="这个项目还没有图片">
+    return <div className="page"><section className="panel"><Empty icon={Images} title="这个项目还没有图片">
       <p>导入图片、视频或者整个文件夹，就可以在这里画框了。</p>
-      <div className="empty-actions"><button type="button" className="button button-primary" onClick={() => navigate({ tab: 'images', image: null })}>去导入图片</button></div>
-    </Empty>
+      <div className="actions"><button type="button" className="button button-primary" onClick={() => navigate({ tab: 'images', image: null })}><CloudUpload />去导入图片</button></div>
+    </Empty></section></div>
   }
 
-  const status = snapshot?.status
+  // 换图的那一瞬间标注还没读到，先用列表里记的：按钮和下面的字不会闪一下
+  const status = snapshot?.status ?? current.status
   const batchName = batches.find(batch => batch.key === current.batch)?.name ?? ''
+  const settledText = status === 'done' && snapshot && boxes.length === 0 ? '标好了：没有目标，作为负样本' : STATUS_TEXT[status]
   return <div className="annotate">
     <aside className="images" aria-label="图片">
       <FilterBar filter={filter} counts={counts} batches={batches} classes={classes} searchRef={search} onChange={changeFilter} onSubmit={openFirstFound} />
-      <ImageList projectId={project.id} images={shown} currentId={id} onOpen={open} onDelete={setDoomed} />
+      <ImageList projectId={project.id} images={shown} batchNames={batchNames} currentId={id} onOpen={open} onDelete={setDoomed} />
     </aside>
 
-    <section className="work" aria-label="标注">
+    <section className="work" aria-label="画布">
       <div className="toolbar">
-        <button type="button" className="icon-button" aria-label="上一张" title="上一张（Q）" onClick={() => step(-1)}><ArrowLeft size={18} /></button>
-        <button type="button" className="icon-button" aria-label="下一张" title="下一张（W）" onClick={() => step(1)}><ArrowRight size={18} /></button>
-        <span className="toolbar-name" title={`${batchName}\n${current.name}`}><b>{shortName(current)}</b><small>{batchName}</small></span>
-        <span className="toolbar-gap" />
-        <button type="button" className="icon-button" aria-label="撤销" title="撤销（Ctrl+Z）" disabled={!canUndo} onClick={session.undo}><Undo2 size={17} /></button>
-        <button type="button" className="icon-button" aria-label="重做" title="重做（Ctrl+Y）" disabled={!canRedo} onClick={session.redo}><Redo2 size={17} /></button>
-        <button type="button" className="tool" title="把上一张的框复制过来（C）" disabled={!snapshot} onClick={() => void copyPrevious()}><Copy size={15} />复制上一张</button>
-        <button type="button" className="tool" title="让模型标这一张（A）" disabled={!snapshot || detecting} onClick={() => void labelWithModel()}>
-          {detecting ? <LoaderCircle size={15} className="spin" /> : <WandSparkles size={15} />}模型标注</button>
-        <button type="button" className="tool" title="图里没有目标，作为负样本（N）" disabled={!snapshot} onClick={markEmpty}><SquareDashed size={15} />无目标</button>
-        <button type="button" className="tool" title="不放进数据集（X）" disabled={!snapshot} onClick={skip}><Ban size={15} />{status === 'skipped' ? '取消跳过' : '跳过'}</button>
-        {status === 'suggested' && <button type="button" className="tool tool-confirm" title="都对，去下一张（S）" onClick={confirm}><Check size={16} />确认</button>}
-        <span className={`save is-${saveState.kind}`} role="status">
-          {saveState.kind === 'failed' && <TriangleAlert size={14} />}{SAVE_TEXT[saveState.kind]}</span>
+        <TipButton className="icon-button" label="上一张" keys="Q" onClick={() => step(-1)}><ArrowLeft /></TipButton>
+        <TipButton className="icon-button" label="下一张" keys="W" onClick={() => step(1)}><ArrowRight /></TipButton>
+        <p className="toolbar-name" title={`${batchName}\n${current.name}`}><b>{shortName(current)}</b><small>{batchName}</small></p>
+        {status === 'suggested' && <TipButton className="button button-small tool-confirm" hint="都对，去下一张" keys="S" disabled={!snapshot} onClick={confirm}><Check />确认</TipButton>}
+        <span className="toolbar-group">
+          <TipButton className="icon-button" label="撤销" keys="Control+Z" disabled={!canUndo} onClick={session.undo}><Undo2 /></TipButton>
+          <TipButton className="icon-button" label="重做" keys="Control+Y" disabled={!canRedo} onClick={session.redo}><Redo2 /></TipButton>
+        </span>
+        <span className="toolbar-group">
+          <TipButton className="button button-small tool" hint="把上一张的框复制过来" keys="C" disabled={!snapshot} onClick={() => void copyPrevious()}><Copy /><span>复制上一张</span></TipButton>
+          <TipButton className="button button-small tool" hint="图里没有目标，作为负样本" keys="N" disabled={!snapshot} onClick={markEmpty}><SquareDashed /><span>无目标</span></TipButton>
+          <TipButton className="button button-small tool" hint="不放进数据集" keys="X" disabled={!snapshot} onClick={skip}><Ban /><span>{status === 'skipped' ? '取消跳过' : '跳过'}</span></TipButton>
+          <TipButton className="button button-small tool" hint="让模型标这一张" keys="A" disabled={!snapshot || detecting} aria-busy={detecting} onClick={() => void labelWithModel()}>
+            {detecting ? <LoaderCircle className="spin" /> : <WandSparkles />}<span>模型标注</span></TipButton>
+        </span>
+        {/* 每画一个框都要存一次：正在存的时候不念，免得一直在说话 */}
+        <span className={`save is-${saveState.kind}`} role="status" aria-busy={saveState.kind === 'unsaved' || saveState.kind === 'saving'}>
+          {saveState.kind === 'saved' ? <Check /> : saveState.kind === 'failed' ? <TriangleAlert /> : null}{SAVE_TEXT[saveState.kind]}</span>
       </div>
-      {saveState.kind === 'failed' && <Banner kind="error">{saveState.message}{' '}
-        {saveState.conflict
-          ? <button type="button" className="text-button" onClick={reload}>重新加载（这里没存的改动不要了）</button>
-          : <button type="button" className="text-button" onClick={() => void flush()}>再试一次</button>}</Banner>}
-      {session.loadError && <Banner kind="error">{session.loadError} <button type="button" className="text-button" onClick={reload}>再试一次</button></Banner>}
-      {modelError && <Banner kind="error">{modelError}</Banner>}
-      {(notice || status === 'suggested' || status === 'skipped') && <p className={`hint ${status === 'suggested' && !notice ? 'is-waiting' : ''}`} role="status">
-        {notice ?? (status === 'suggested' ? '模型标的，等你确认：都对按 S，有错直接改，改完就算标好' : '这张跳过了，不会导出')}</p>}
       <BoxCanvas ref={canvas} imageUrl={imageUrl(project.id, current)} boxes={boxes} suggested={status === 'suggested'} classes={classes}
         selectedId={selectedId} activeClassId={activeClassId} disabled={!snapshot} hideBoxes={hideBoxes} onSelect={setSelectedId}
         onChange={(changed, boxId) => { session.apply(withBoxes(changed)); setSelectedId(boxId) }}
         onClassMissing={() => setNotice('先在右边加一个类别，再画框')}
-        onShown={() => { shownSince.current = { id, at: performance.now() } }} />
+        onShown={() => { shownSince.current = { id, at: performance.now() } }}>
+        {(saveState.kind === 'failed' || session.loadError || modelError) && <>
+          {saveState.kind === 'failed' && <Banner kind="error">{saveState.message}{' '}
+            {saveState.conflict
+              ? <button type="button" className="text-button" onClick={reload}>重新加载（这里没存的改动不要了）</button>
+              : <button type="button" className="text-button" onClick={() => void flush()}>再试一次</button>}</Banner>}
+          {session.loadError && <Banner kind="error">{session.loadError} <button type="button" className="text-button" onClick={reload}>再试一次</button></Banner>}
+          {modelError && <Banner kind="error" onDismiss={() => setModelError(null)}>{modelError}</Banner>}
+        </>}
+      </BoxCanvas>
+      {/* 一直占着这一行：有话说时才冒出来的话，会把正在看的图顶一下 */}
+      <div className="work-foot">
+        <p className={`status is-${notice ? 'notice' : status}`} role="status">{notice ?? settledText}</p>
+        <span className="progress-place"><b>{formatCount(at + 1)}</b> / {formatCount(shown.length)}</span>
+        <ProgressRibbon projectId={project.id} images={shown} current={at} onJump={index => void open(imageId(shown[index]))} />
+      </div>
     </section>
 
     <ClassPanel projectId={project.id} classes={classes} boxes={boxes} suggested={status === 'suggested'} activeClassId={activeClassId}
       selectedId={selectedId} searchRef={classSearch} onPick={pickClass} onSelect={setSelectedId} onRemove={remove}
       onAdded={names => { setClasses(names); setChosenClass(names.length - 1) }} />
-
-    <footer className="progress-bar">
-      <ProgressRibbon projectId={project.id} images={shown} current={at} onJump={index => void open(imageId(shown[index]))} />
-      <span className="progress-place"><b>{formatCount(at + 1)}</b> / {formatCount(shown.length)}</span>
-    </footer>
 
     {doomed && <ConfirmDialog title={`删除 ${formatCount(doomed.length)} 张图片`} action="删除" onClose={() => setDoomed(null)}
       onConfirm={() => deleteNow(doomed)}>

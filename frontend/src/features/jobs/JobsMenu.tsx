@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { ListTodo, LoaderCircle, Square } from 'lucide-react'
+import { useId, useState } from 'react'
 import { stopJob } from '../../entities/api'
 import { isActive, type Job } from '../../entities/types'
 import { errorMessage } from '../../shared/api'
 import { formatTime } from '../../shared/format'
-import { Progress, useToast } from '../../shared/ui'
+import { ListTodo, LoaderCircle, Square } from '../../shared/icons'
+import { CAN_POPOVER } from '../../shared/page'
+import { useTip } from '../../shared/tip'
+import { useToast } from '../../shared/toast'
+import { Progress } from '../../shared/ui'
 import type { Uploads } from '../images/useUploads'
 import { useProject } from '../workspace/useProject'
 
@@ -14,23 +17,15 @@ const ENDED: Partial<Record<Job['status'], string>> = { cancelled: '已停止', 
 export function JobsMenu({ uploads }: { uploads: Uploads }) {
   const { project, jobs, watch } = useProject()
   const toast = useToast()
-  const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
+  const panel = useId()
   const running = jobs.filter(isActive)
   const current = running.find(job => job.status === 'running') ?? running[0]
   const sending = uploads.groups.find(group => group.status === 'uploading')
   const label = sending ? `正在上传 ${sending.kind === 'video' ? `${Math.floor(sending.fraction * 100)}%` : `${sending.done} / ${sending.total}`}`
     : current ? `正在${current.title}${current.total > 0 ? ` ${current.done} / ${current.total}` : ''}` : null
-
-  useEffect(() => {
-    if (!open) return
-    const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !root.current?.contains(event.target as Node)) setOpen(false)
-    }
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', close)
-    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', close) }
-  }, [open])
+  const { attrs, tip } = useTip(label ? null : { text: '后台任务' })
+  /** 只在没有 popover 的浏览器里用；有的话开合、点外面关掉都是浏览器在做。 */
+  const [open, setOpen] = useState(false)
 
   async function stop(job: Job) {
     try {
@@ -40,24 +35,27 @@ export function JobsMenu({ uploads }: { uploads: Uploads }) {
     }
   }
 
-  return <div className="jobs" ref={root}>
-    <button type="button" className={`jobs-button ${label ? 'is-running' : ''}`} aria-expanded={open} aria-label={label ?? '后台任务'}
-      title="后台任务" onClick={() => setOpen(value => !value)}>
-      {label ? <><LoaderCircle size={16} className="spin" />{label}</> : <ListTodo size={18} />}
+  return <>
+    <button type="button" className={label ? 'job-pill' : 'icon-button'} {...attrs} aria-label={label ? `后台任务，${label}` : '后台任务'}
+      {...(CAN_POPOVER ? { popoverTarget: panel } : { 'aria-expanded': open, onClick: () => setOpen(value => !value) })}>
+      {label ? <><LoaderCircle className="spin" /><span>{label}</span></> : <ListTodo />}
     </button>
-    {open && <div className="jobs-panel" role="dialog" aria-label="后台任务">
+    {tip}
+    <section id={panel} className="jobs-panel" aria-label="后台任务" {...(CAN_POPOVER ? { popover: 'auto' } : { hidden: !open })}>
+      <h2>后台任务</h2>
       {jobs.length === 0 && <p className="muted">还没有任务。抽帧、从文件夹导入、自动标注和导出会在这里显示进度。</p>}
-      <ul>{jobs.slice(0, 20).map(job => <li key={job.id}>
-        <div className="job-head"><b>{job.title}</b><span title={job.subject}>{job.subject}</span><time>{formatTime(job.created_at)}</time></div>
+      <ul>{jobs.slice(0, 20).map(job => <li key={job.id} className={`job is-${job.status}`}>
+        <div className="job-head"><b>{job.title}</b><time dateTime={job.created_at}>{formatTime(job.created_at)}</time></div>
+        <p className="job-subject">{job.subject}</p>
         {job.status === 'running' && <Progress value={job.total > 0 ? job.done / job.total : null} label={`${job.title}进度`} />}
         <div className="job-foot">
           <span className={job.status === 'failed' ? 'is-error' : ''}>
             {job.status === 'running' ? [job.total > 0 ? `${job.done} / ${job.total}` : `已处理 ${job.done}`, job.note].filter(Boolean).join('，')
               : job.error ?? job.result ?? ENDED[job.status]}
           </span>
-          {isActive(job) && <button type="button" className="text-button" onClick={() => void stop(job)}><Square size={12} />停止</button>}
+          {isActive(job) && <button type="button" className="text-button" aria-label={`停止${job.title}`} onClick={() => void stop(job)}><Square />停止</button>}
         </div>
       </li>)}</ul>
-    </div>}
-  </div>
+    </section>
+  </>
 }

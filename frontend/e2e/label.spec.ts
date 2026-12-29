@@ -85,7 +85,7 @@ test('模型先标一遍，人确认过的才导出', async ({ page }, info) => 
     await expect(page.locator('.progress-place')).toHaveText(place)
     await expect(page.locator('.canvas-label')).toContainText('human')
   }
-  await expect(page.locator('.topbar .badge')).toHaveText('2')
+  await expect(page.locator('.nav .badge')).toHaveText('2')
 
   await page.getByRole('link', { name: '导出' }).click()
   await expect(page.getByText('还有 2 张模型标的等你确认，这次不会导出')).toBeVisible()
@@ -107,7 +107,7 @@ test('服务器上已有的数据集：一层层选文件夹，标注一起进�
   await picker.getByRole('button', { name: '用这个文件夹' }).click()
   await page.getByRole('button', { name: '导入', exact: true }).click()
   await expect(page.getByText('从文件夹导入完成：导入 3 张图片，3 张带标注；新加了类别：hat')).toBeVisible()
-  await page.locator('.batches').getByRole('button', { name: '标注', exact: true }).click()
+  await page.locator('.batches').getByRole('button', { name: /^标注「/ }).click()
   await expect(boxes(page)).toHaveCount(1)
   await expect(page.locator('.classes')).toContainText('hat') // 刚加的类别不用刷新页面就有
 

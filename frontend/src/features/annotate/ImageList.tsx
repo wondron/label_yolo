@@ -1,19 +1,22 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
-import { Trash2 } from 'lucide-react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { thumbUrl } from '../../entities/api'
-import { imageId, type ImageEntry } from '../../entities/types'
+import { imageId, type ImageEntry, type ImageStatus } from '../../entities/types'
 import { formatCount } from '../../shared/format'
+import { Ban, Check, CircleAlert, CircleDashed, ListChecks, SquareDashed, Trash2, type Icon } from '../../shared/icons'
+import { textScale } from '../../shared/page'
 
-const ROW = 62
+/** 一行多高，按平常的字号算。 */
+const ROW = 70
 /** 屏幕外面上下各多画几行，滚动时不露白。 */
 const SPARE = 6
 
-function stateOf({ status, has_boxes }: ImageEntry): string {
-  if (status === 'pending') return '未标'
-  if (status === 'suggested') return '等你确认'
-  if (status === 'skipped') return '跳过'
-  return has_boxes ? '已标' : '无目标'
+const STATES: Record<ImageStatus, { icon: Icon; text: string }> = {
+  pending: { icon: CircleDashed, text: '未标' },
+  suggested: { icon: CircleAlert, text: '等你确认' },
+  done: { icon: Check, text: '已标' },
+  skipped: { icon: Ban, text: '跳过' },
 }
+const NO_TARGET = { icon: SquareDashed, text: '无目标' }
 
 /** 去掉后面的内容指纹，剩下原来的文件名；视频的帧显示帧号。 */
 export function shortName({ batch, name }: Pick<ImageEntry, 'batch' | 'name'>): string {
@@ -21,10 +24,13 @@ export function shortName({ batch, name }: Pick<ImageEntry, 'batch' | 'name'>): 
   return name.replace(/_[0-9a-f]{12}$/, '')
 }
 
-const Row = memo(function Row({ projectId, image, top, current, picked, onOpen, onToggle }: {
+const Row = memo(function Row({ projectId, image, batchName, top, height, current, picked, onOpen, onToggle }: {
   projectId: string
   image: ImageEntry
+  /** 只有一批、或者只看一批的时候不用写。 */
+  batchName: string | null
   top: number
+  height: number
   current: boolean
   /** 不在挑图片时是 null。 */
   picked: boolean | null
@@ -32,19 +38,27 @@ const Row = memo(function Row({ projectId, image, top, current, picked, onOpen, 
   onToggle: (id: string, range: boolean) => void
 }) {
   const id = imageId(image)
-  return <button type="button" className={`row is-${image.status} ${picked ? 'is-picked' : ''}`} style={{ top, height: ROW }} title={image.name}
+  const name = shortName(image)
+  // 一行放不下时从中间省略，最后几个字一直留着：同一台相机拍的，往往只有那几个字不一样
+  const [, head, tail] = /^(.+)(.{6})$/su.exec(name) ?? [null, '', name]
+  const { icon: Icon, text } = image.status === 'done' && !image.has_boxes ? NO_TARGET : STATES[image.status]
+  return <button type="button" className={`row is-${image.status} ${picked ? 'is-picked' : ''}`} style={{ top, height }} title={image.name}
     aria-current={current ? 'true' : undefined} {...(picked === null ? {} : { role: 'checkbox', 'aria-checked': picked })}
     onClick={event => picked === null ? onOpen(id) : onToggle(id, event.shiftKey)}>
-    {picked !== null && <span className="tick" aria-hidden="true" />}
+    {picked !== null && <span className="tick" aria-hidden="true">{picked && <Check />}</span>}
     <img src={thumbUrl(projectId, image)} alt="" loading="lazy" decoding="async" />
-    <span><b>{shortName(image)}</b><small>{stateOf(image)}</small></span>
+    {/* 拆成两截是给眼睛看的，直接念的话中间会断开 */}
+    <span className="visually-hidden">{name}</span>
+    <span className="row-text"><b aria-hidden="true"><span>{head}</span>{tail}</b>{batchName !== null && <small>{batchName}</small>}<small className="row-state"><Icon />{text}</small></span>
   </button>
 })
 
 /** 图片列表。几万张也只画看得见的那几行。 */
-export function ImageList({ projectId, images, currentId, onOpen, onDelete }: {
+export function ImageList({ projectId, images, batchNames, currentId, onOpen, onDelete }: {
   projectId: string
   images: readonly ImageEntry[]
+  /** 每一批叫什么；列表里只有一批的是 null。 */
+  batchNames: ReadonlyMap<string, string> | null
   currentId: string | null
   onOpen: (id: string) => void
   /** 问过以后再删。 */
@@ -52,6 +66,7 @@ export function ImageList({ projectId, images, currentId, onOpen, onDelete }: {
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ top: 0, height: 600 })
+  const [row, setRow] = useState(() => ROW * textScale())
   const [picking, setPicking] = useState(false)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const anchor = useRef<string | null>(null)
@@ -62,7 +77,10 @@ export function ImageList({ projectId, images, currentId, onOpen, onDelete }: {
 
   useLayoutEffect(() => {
     const element = box.current!
-    const observer = new ResizeObserver(() => setScroll({ top: element.scrollTop, height: element.clientHeight }))
+    const observer = new ResizeObserver(() => {
+      setScroll({ top: element.scrollTop, height: element.clientHeight })
+      setRow(ROW * textScale())
+    })
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
@@ -71,10 +89,10 @@ export function ImageList({ projectId, images, currentId, onOpen, onDelete }: {
   useEffect(() => {
     const element = box.current!
     if (at < 0) return
-    const top = at * ROW
+    const top = at * row
     if (top < element.scrollTop) element.scrollTop = top
-    else if (top + ROW > element.scrollTop + element.clientHeight) element.scrollTop = top + ROW - element.clientHeight
-  }, [at, currentId])
+    else if (top + row > element.scrollTop + element.clientHeight) element.scrollTop = top + row - element.clientHeight
+  }, [at, currentId, row])
 
   function toggle(id: string, range: boolean) {
     const on = !picked.has(id)
@@ -99,27 +117,27 @@ export function ImageList({ projectId, images, currentId, onOpen, onDelete }: {
     anchor.current = null
   }
 
-  const first = Math.max(0, Math.floor(scroll.top / ROW) - SPARE)
-  const last = Math.min(images.length, Math.ceil((scroll.top + scroll.height) / ROW) + SPARE)
+  const first = Math.max(0, Math.floor(scroll.top / row) - SPARE)
+  const last = Math.min(images.length, Math.ceil((scroll.top + scroll.height) / row) + SPARE)
   return <>
     <div className="list-bar">
       {picking ? <>
         <button type="button" className="text-button" onClick={() => setPicked(new Set(chosen.length === ids.length ? [] : ids))}>
           {chosen.length === ids.length && ids.length > 0 ? '全不选' : '全选'}</button>
-        <span className="muted">选了 {formatCount(chosen.length)} 张</span>
-        <button type="button" className="text-button is-danger" disabled={chosen.length === 0} onClick={() => onDelete(chosen)}><Trash2 size={14} />删除</button>
+        <button type="button" className="text-button is-danger" disabled={chosen.length === 0} onClick={() => onDelete(chosen)}>
+          <Trash2 />删除 {formatCount(chosen.length)} 张</button>
         <button type="button" className="text-button" onClick={stopPicking}>完成</button>
       </> : <>
         <span className="muted">{formatCount(images.length)} 张</span>
-        <button type="button" className="text-button" disabled={images.length === 0} title="挑几张一起删除" onClick={() => setPicking(true)}>选择</button>
+        <button type="button" className="text-button" disabled={images.length === 0} onClick={() => setPicking(true)}><ListChecks />选择</button>
       </>}
     </div>
-    <div className="list" ref={box} onScroll={(event: UIEvent<HTMLDivElement>) => setScroll({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })}>
-      <div style={{ height: images.length * ROW }}>
+    <div className="list" ref={box} onScroll={event => setScroll({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })}>
+      <div style={{ height: images.length * row }}>
         {images.slice(first, last).map((image, offset) => {
           const id = ids[first + offset]
-          return <Row key={id} projectId={projectId} image={image} top={(first + offset) * ROW} current={id === currentId}
-            picked={picking ? picked.has(id) : null} onOpen={onOpen} onToggle={stableToggle} />
+          return <Row key={id} projectId={projectId} image={image} batchName={batchNames?.get(image.batch) ?? null} top={(first + offset) * row} height={row}
+            current={id === currentId} picked={picking ? picked.has(id) : null} onOpen={onOpen} onToggle={stableToggle} />
         })}
       </div>
       {images.length === 0 && <p className="muted list-empty">没有符合条件的图片</p>}

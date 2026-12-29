@@ -1,5 +1,5 @@
 import { useRoute } from './shared/route'
-import { ToastProvider } from './shared/ui'
+import { ToastProvider } from './shared/toast'
 import { ProjectsPage } from './features/projects/ProjectsPage'
 import { SessionGate } from './features/session/SessionGate'
 import { ProjectShell } from './features/workspace/ProjectShell'

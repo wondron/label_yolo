@@ -1,0 +1,125 @@
+/*
+ * 浅灰的底、白色的圆角面板、淡蓝的按钮，画布是深色的。
+ * 琥珀色只有一个意思：模型标的，等你确认。类别的颜色只用在类别上。
+ * 文字和底色的对比至少 4.5:1；输入框的边、进度条、焦点框至少 3:1。调颜色时要守住。
+ */
+:root {
+  --ink: #161a1d;
+  --ink-strong: #223046;
+  --ink-mid: #475569;
+  --muted: #636b78;
+  --icon: #6f7c8f;
+
+  --page: #f6f7f8;
+  --panel: #fff;
+  --panel-head: #f7f9fc;
+  --hover: #f3f7fd;
+  --line: #e4e8ee;
+  --line-control: #7f8da3;
+
+  --primary: #2c56a0;
+  --primary-soft: #eaf2ff;
+  --primary-line: #cfe0ff;
+  --primary-ink: #1d4ed8;
+  --second-soft: #f2f6ff;
+  --second-line: #d7e2ff;
+  --second-ink: #334155;
+
+  --good: #2f7d4a;
+  --good-soft: #f3faf6;
+  --good-line: #cfe5d9;
+  --bad: #b42318;
+  --bad-ink: #9a4a3f;
+  --bad-soft: #fff8f7;
+  --bad-line: #efd9d5;
+  --bad-fill: #a94c4c;
+  --wait: #8a5a1c;
+  --wait-soft: #fffaf0;
+  --wait-line: #f0dfc0;
+
+  --bar-done: #4a74ba;
+  --bar-suggested: #b8740c;
+  --bar-skipped: #76849a;
+  --bar-pending: #e4e9f1;
+  --canvas: #23272e;
+
+  --shadow: 0 16px 44px rgb(15 23 42 / .16), 0 6px 14px rgb(15 23 42 / .1);
+
+  color-scheme: light;
+  accent-color: var(--primary);
+  scrollbar-color: var(--line-control) transparent;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: system-ui, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
+  font-size: .9375rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+/* 套在 :where 里，优先级是零：后面用一个类名就能改 */
+:where(h1, h2, h3, p, ul, dl, dd, fieldset) { margin: 0; padding: 0; }
+:where(h1, h2, h3) { text-wrap: balance; }
+:where(p) { text-wrap: pretty; }
+:where(ul) { list-style-type: ''; } /* 写 none 的话，Safari 不再告诉读屏软件这是列表 */
+:where(fieldset) { min-width: 0; border: 0; }
+:where(b, h1, h2, h3) { font-weight: 600; }
+:where(img) { display: block; max-width: 100%; }
+:where(button, input, select, textarea) { color: inherit; font: inherit; letter-spacing: inherit; }
+:where(button) { padding: 0; border: 0; background: none; cursor: pointer; }
+:where(button:disabled, button[aria-disabled='true']) { cursor: default; }
+:where(label:has(input:enabled)) { cursor: pointer; }
+:where(a) { color: var(--primary); text-underline-offset: 3px; }
+:where(code) { font-family: ui-monospace, Consolas, 'Cascadia Mono', monospace; font-size: .92em; overflow-wrap: anywhere; }
+:where(kbd) {
+  display: inline-block; min-width: 1.45em; padding: 0 5px; border: 1px solid #d7e0ee; border-bottom-width: 2px; border-radius: 4px;
+  background: #f8fafc; color: var(--ink-mid); font-family: ui-monospace, Consolas, monospace; font-size: .75rem; line-height: 1.5; text-align: center; white-space: pre;
+}
+
+:where(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
+  min-height: 2.375rem; padding: 0 12px; border: 1px solid var(--line-control); border-radius: 10px;
+  background: var(--panel); color: var(--ink-strong); font-size: .875rem;
+}
+:where(select) { padding-inline-end: 6px; text-overflow: ellipsis; }
+:where(textarea) { display: block; width: 100%; padding-block: 9px; line-height: 1.6; resize: vertical; }
+:where(input[type='checkbox'], input[type='radio']) { flex-shrink: 0; width: 1rem; height: 1rem; margin: 0; }
+:where(input[type='range']) { width: 100%; margin: 0; }
+:where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+/* 正在填的时候先不变红，填完离开了再说 */
+:where(input, textarea)[aria-invalid='true']:not(:focus) { border-color: var(--bad); background: var(--bad-soft); }
+/* 自己带显示密码的按钮，不要 Edge 再放一个 */
+::-ms-reveal { display: none; }
+::-webkit-search-cancel-button { display: none; }
+
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+:where(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea):focus-visible { border-color: var(--primary); outline-offset: -1px; }
+
+.visually-hidden:not(:focus-within, :active) {
+  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.muted { color: var(--muted); }
+.is-error { color: var(--bad); }
+.is-waiting { color: var(--wait); }
+
+/* 类别的颜色块，全站一个样子。强制颜色模式下也要留着：颜色就是它的意思 */
+.swatch { display: inline-block; flex-shrink: 0; width: .75rem; height: .75rem; border-radius: 3px; forced-color-adjust: none; }
+
+/* 不想看动效的人：转圈换成一明一暗，知道还在做，但什么都不动 */
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: breathe 1.6s ease-in-out infinite; }
+}
+@keyframes breathe { 50% { opacity: .35; } }
+
+/* 手指按的：不管别处写得多小。字小于 16px 时 iOS 会自己放大页面 */
+@media (pointer: coarse) {
+  :where(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) { min-height: 2.75rem !important; font-size: max(16px, 1rem) !important; }
+}
