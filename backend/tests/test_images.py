@@ -90,6 +90,14 @@ class DeleteTest(AppCase):
         self.assertEqual(self.ok(self.client.get(f"{self.url}/batches"))["batches"], [])
         self.assertFalse((self.root / "images" / key).exists())
 
+    def test_clearing_away_an_empty_batch(self):
+        """上传的全是重复图片，页面会收走刚建的空批次。这时可能已经有人往里挪了图片，那就要留着。"""
+        key, names = self.add_images(1)
+        for batch in (key, self.batch("空的")):
+            self.ok(self.client.delete(f"{self.url}/batches/{batch}", params={"only_if_empty": True}), 204)
+        self.assertEqual([batch["key"] for batch in self.ok(self.client.get(f"{self.url}/batches"))["batches"]], [key])
+        self.assertEqual([image["name"] for image in self.images()], names)
+
 
 class VideoTest(AppCase):
     imports = dataclasses.replace(ImportSettings(), max_frames_per_video=20)

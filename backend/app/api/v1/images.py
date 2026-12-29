@@ -16,6 +16,8 @@ from app.schemas.images import (
     DeleteImagesRequest,
     DeleteImagesResponse,
     ImageListResponse,
+    MoveImagesRequest,
+    MoveImagesResponse,
     SaveAnnotationRequest,
 )
 
@@ -47,6 +49,20 @@ def list_images(
 def delete_images(state: StateDep, project: ProjectDep, body: DeleteImagesRequest) -> DeleteImagesResponse:
     refs = [(image.batch, image.name) for image in body.images]
     return DeleteImagesResponse(deleted=state.catalog.delete_images(project, refs))
+
+
+@router.post(
+    "/move", response_model=MoveImagesResponse, summary="把图片挪到另一批",
+    description=(
+        "标注一起过去，标到哪一步不变，图片名也不变。不在了的、本来就在那一批里的忽略，所以失败后可以原样再来一次。"
+        "有任务正在用挪出或者挪入的批次时返回 BATCH_BUSY（409），一张也不挪。"
+        "视频的帧挪走以后，再上传同一个视频也不会抽回来。"
+    ),
+    responses=errors(404, 409),
+)
+def move_images(state: StateDep, project: ProjectDep, body: MoveImagesRequest) -> MoveImagesResponse:
+    refs = [(image.batch, image.name) for image in body.images]
+    return MoveImagesResponse(moved=state.catalog.move_images(project, refs, body.to))
 
 
 @router.get("/{key}/{name}/file", response_class=FileResponse, summary="原图", responses=errors(404))

@@ -29,7 +29,7 @@ class VideoSource:
     interval_seconds: float  # 最近一次上传时选的
     complete: bool = False  # 该抽的帧都抽完了
     warning: str | None = None  # 抽完了，但有件事应该让人知道
-    # 在页面上删掉的帧：再上传同一个视频也不会把它们抽回来
+    # 在页面上删掉的、挪到别的批次去的帧：再上传同一个视频也不会把它们抽回来
     deleted_frames: tuple[int, ...] = ()
 
 
@@ -56,10 +56,16 @@ class BatchesRepository:
         return sorted(records, key=lambda record: (record.created_at, record.key))
 
     def get(self, project: Project, key: str) -> BatchRecord:
+        record = self.find(project, key)
+        if record is None:
+            raise AppError("BATCH_NOT_FOUND", "没有这批图片，可能已被删除")
+        return record
+
+    def find(self, project: Project, key: str) -> BatchRecord | None:
         try:
             return self._load(project.batches_dir / f"{key}.json")
-        except FileNotFoundError as exc:
-            raise AppError("BATCH_NOT_FOUND", "没有这批图片，可能已被删除") from exc
+        except FileNotFoundError:
+            return None
 
     def find_video(self, project: Project, sha256: str) -> BatchRecord | None:
         return next((record for record in self.list(project) if record.video and record.video.sha256 == sha256), None)
@@ -67,6 +73,11 @@ class BatchesRepository:
     def save(self, project: Project, record: BatchRecord) -> None:
         text = json.dumps(asdict(record), ensure_ascii=False, indent=2) + "\n"
         atomic_write(project.batches_dir / f"{record.key}.json", text.encode("utf-8"), durable=True)
+
+    def make_folders(self, project: Project, record: BatchRecord) -> None:
+        """平时用到哪个才建哪个；往里挪图片之前先都建好。"""
+        for parent in (project.images_dir, project.labels_dir, project.thumbs_dir):
+            (parent / record.key).mkdir(parents=True, exist_ok=True)
 
     def delete(self, project: Project, record: BatchRecord) -> None:
         """连同图片、标注和缩略图。记录最后删：中途失败的话它还在列表里，可以再删一次。"""

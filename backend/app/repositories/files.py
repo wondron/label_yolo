@@ -38,6 +38,23 @@ def atomic_write(path: Path, data: bytes, *, durable: bool = False) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def move_file(source: Path, target: Path) -> None:
+    """在同一个盘里换个地方：要么过去了，要么没动，没有「搬了一半」。target 已经有了会被换掉，先看清楚再用。"""
+    _patiently(lambda: os.replace(source, target))
+
+
+def copy_file(source: Path, target: Path) -> None:
+    """在同一个盘里再放一份，返回时已经稳妥了。target 已经有了会被换掉。
+
+    先试硬链接：不用搬内容，几千个小文件也很快，断电也不会剩下写了一半的。不支持硬链接的盘（比如 U 盘常用的格式）
+    就老实复制，等真正写进磁盘再返回。
+    """
+    try:
+        os.link(source, target)  # 不用等一等再试：不支持的盘报的也可能是 PermissionError
+    except OSError:
+        atomic_write(target, read_file(source), durable=True)
+
+
 def read_file(path: Path) -> bytes:
     return _patiently(path.read_bytes)
 

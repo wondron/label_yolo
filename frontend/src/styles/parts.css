@@ -38,7 +38,7 @@
   .icon-button.is-danger:hover:enabled:not([aria-disabled='true']) { background: #fdeeec; color: var(--bad); }
 }
 /* 晚一点才变淡：换图时按钮会有一瞬间不能用，不要跟着闪 */
-.button:disabled, .button[aria-disabled='true'], .text-button:disabled, .icon-button:disabled, .icon-button[aria-disabled='true'] { opacity: .5; transition-delay: .15s; }
+.button:disabled, .button[aria-disabled='true'], .text-button:disabled, .text-button[aria-disabled='true'], .icon-button:disabled, .icon-button[aria-disabled='true'] { opacity: .5; transition-delay: .15s; }
 
 @media (pointer: coarse) {
   .button { min-height: 2.75rem; }

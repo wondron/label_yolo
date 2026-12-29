@@ -28,6 +28,10 @@ interface ProjectState {
   /** 存好了一张图：就地更新，不用整个列表重读。 */
   patchImage: (id: string, change: Partial<ImageEntry>) => void
   dropImages: (ids: ReadonlySet<string>) => void
+  /** 刚建了一批：马上就能选它。 */
+  addBatch: (batch: BatchRecord) => void
+  /** 这些图片挪到了 to 这一批。等列表重新读过才算完：顺序排好了，已经不在了的也去掉了。 */
+  relocateImages: (ids: ReadonlySet<string>, to: string) => Promise<void>
   /** 图片列表要带上每张用到的类别；要一次就一直带着。 */
   needClassIds: () => void
 }
@@ -209,6 +213,18 @@ export function ProjectProvider({ projectId, fallback, children }: {
     refresh().catch(() => {}) // 删之前发出去的读取会把它们带回来，再读一次盖掉
   }, [refresh])
 
+  // 这两处改之前发出去的读取，带回来的是旧样子，不要了
+  const addBatch = useCallback((batch: BatchRecord) => {
+    applied.current = performance.now()
+    setBatches(current => [...current, batch])
+  }, [])
+
+  const relocateImages = useCallback(async (ids: ReadonlySet<string>, to: string) => {
+    applied.current = performance.now()
+    setImages(current => current && current.map(image => ids.has(imageId(image)) ? { ...image, batch: to } : image))
+    await refresh().catch(() => {}) // 没读到的话，先用就地改的
+  }, [refresh])
+
   const needClassIds = useCallback(() => {
     if (withClassIds.current) return
     withClassIds.current = true
@@ -223,8 +239,8 @@ export function ProjectProvider({ projectId, fallback, children }: {
   const counted = useMemo(() => withCounts(batches, images ?? []), [batches, images])
   const state = useMemo<ProjectState | null>(() => project && settings && images && {
     project, settings, classes: project.classes, batches: counted, images, jobs, offline,
-    setProject, setClasses, refresh, reread, catchUp, watch, patchImage, dropImages, needClassIds,
-  }, [project, settings, counted, images, jobs, offline, setClasses, refresh, reread, catchUp, watch, patchImage, dropImages, needClassIds])
+    setProject, setClasses, refresh, reread, catchUp, watch, patchImage, dropImages, addBatch, relocateImages, needClassIds,
+  }, [project, settings, counted, images, jobs, offline, setClasses, refresh, reread, catchUp, watch, patchImage, dropImages, addBatch, relocateImages, needClassIds])
 
   return state ? <Context.Provider value={state}>{children}</Context.Provider> : <>{fallback(failed, retry)}</>
 }

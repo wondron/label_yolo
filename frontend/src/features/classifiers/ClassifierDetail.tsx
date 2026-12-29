@@ -23,7 +23,7 @@ export function ClassifierDetail({ classifier, trainingProblem, onThreshold }: {
   trainingProblem: string | null
   onThreshold: (threshold: number) => void
 }) {
-  const { project, classes, batches, images, jobs, watch } = useProject()
+  const { project, classes, batches, jobs, watch } = useProject()
   const { name, base_class, picked_class, training } = classifier
   const latest = latestTraining(jobs, classifier)
   const running = latest && isActive(latest) ? latest : null
@@ -45,8 +45,8 @@ export function ClassifierDetail({ classifier, trainingProblem, onThreshold }: {
   // 训练完了：接着用这次的设置。训练到一半回来的，到这时才知道这次填的是多少
   useEffect(() => { setMinSide(String(classifier.min_side)); setFlip(classifier.flip) }, [training?.trained_at])
 
-  // 标好的图片多了少了，数字也要跟着变
-  const done = images.filter(image => image.status === 'done').length
+  // 标好的图片多了少了、挪到别的批次去了，数字也要跟着变
+  const done = candidates.map(batch => `${batch.key} ${batch.counts.done}`).join('\n')
   const asked = useRef(false)
   useEffect(() => {
     if (side === null) return
@@ -103,7 +103,7 @@ export function ClassifierDetail({ classifier, trainingProblem, onThreshold }: {
           : <>
             <div className="panel-body">
               {countFailed && <Banner kind="error">{countFailed}</Banner>}
-              <p>勾上的批次，要已经把里面够大的「{className(classes, picked_class)}」都标出来了：还标着「{className(classes, base_class)}」的框，训练时一律当成不是「{className(classes, picked_class)}」。没标完的批次先别勾。</p>
+              <p>勾上的批次，要已经把里面够大的「{className(classes, picked_class)}」都标出来了：还标着「{className(classes, base_class)}」的框，训练时一律当成不是「{className(classes, picked_class)}」。没标完的批次先别勾。只想拿一部分图片训练的话，到「标注」页把它们挪到单独的一批，训练时只勾那一批。</p>
             </div>
             <div className="table-scroll"><table className="table count-table">
               <thead><tr><th>批次</th>{[base_class, picked_class].map(id => <th key={id}><ClassTag id={id} /><small>够大的 / 标好的</small></th>)}</tr></thead>

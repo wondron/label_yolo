@@ -1,9 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { thumbUrl } from '../../entities/api'
-import { imageId, type ImageEntry, type ImageStatus } from '../../entities/types'
+import { shortName, splitName } from '../../entities/images'
+import { imageId, imageRef, isActive, type BatchRecord, type ImageEntry, type ImageStatus } from '../../entities/types'
 import { formatCount } from '../../shared/format'
-import { Ban, Check, CircleAlert, CircleDashed, ListChecks, SquareDashed, Trash2, type Icon } from '../../shared/icons'
+import { Ban, Check, CircleAlert, CircleDashed, FolderInput, ListChecks, SquareDashed, Trash2, type Icon } from '../../shared/icons'
 import { textScale } from '../../shared/page'
+import { TipButton } from '../../shared/tip'
+import { useProject } from '../workspace/useProject'
+import { MoveDialog } from './MoveDialog'
 
 /** 一行多高，按平常的字号算。 */
 const ROW = 70
@@ -17,12 +21,6 @@ const STATES: Record<ImageStatus, { icon: Icon; text: string }> = {
   skipped: { icon: Ban, text: '跳过' },
 }
 const NO_TARGET = { icon: SquareDashed, text: '无目标' }
-
-/** 去掉后面的内容指纹，剩下原来的文件名；视频的帧显示帧号。 */
-export function shortName({ batch, name }: Pick<ImageEntry, 'batch' | 'name'>): string {
-  if (name.startsWith(`${batch}_`)) return `第 ${Number(name.slice(batch.length + 1))} 帧`
-  return name.replace(/_[0-9a-f]{12}$/, '')
-}
 
 const Row = memo(function Row({ projectId, image, batchName, top, height, current, picked, onOpen, onToggle }: {
   projectId: string
@@ -39,8 +37,7 @@ const Row = memo(function Row({ projectId, image, batchName, top, height, curren
 }) {
   const id = imageId(image)
   const name = shortName(image)
-  // 一行放不下时从中间省略，最后几个字一直留着：同一台相机拍的，往往只有那几个字不一样
-  const [, head, tail] = /^(.+)(.{6})$/su.exec(name) ?? [null, '', name]
+  const [head, tail] = splitName(name)
   const { icon: Icon, text } = image.status === 'done' && !image.has_boxes ? NO_TARGET : STATES[image.status]
   return <button type="button" className={`row is-${image.status} ${picked ? 'is-picked' : ''}`} style={{ top, height }} title={image.name}
     aria-current={current ? 'true' : undefined} {...(picked === null ? {} : { role: 'checkbox', 'aria-checked': picked })}
@@ -54,7 +51,7 @@ const Row = memo(function Row({ projectId, image, batchName, top, height, curren
 })
 
 /** 图片列表。几万张也只画看得见的那几行。 */
-export function ImageList({ projectId, images, batchNames, currentId, onOpen, onDelete }: {
+export function ImageList({ projectId, images, batchNames, currentId, onOpen, onDelete, onMove }: {
   projectId: string
   images: readonly ImageEntry[]
   /** 每一批叫什么；列表里只有一批的是 null。 */
@@ -63,17 +60,26 @@ export function ImageList({ projectId, images, batchNames, currentId, onOpen, on
   onOpen: (id: string) => void
   /** 问过以后再删。 */
   onDelete: (ids: string[]) => void
+  /** 真的去挪，返回挪到了哪一批。没挪成就抛出来。 */
+  onMove: (ids: string[], choose: () => Promise<BatchRecord>) => Promise<BatchRecord>
 }) {
+  const { jobs } = useProject()
   const box = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ top: 0, height: 600 })
   const [row, setRow] = useState(() => ROW * textScale())
   const [picking, setPicking] = useState(false)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const anchor = useRef<string | null>(null)
+  /** 选好了，正在选挪到哪儿的图片。 */
+  const [moving, setMoving] = useState<string[] | null>(null)
+  /** 上次挪到了哪一批：一次挑不完的，接着挪不用再选。 */
+  const lastTo = useRef<string | null>(null)
   const ids = useMemo(() => images.map(imageId), [images])
   const at = currentId === null ? -1 : ids.indexOf(currentId)
   // 只算列表里看得到的：被筛掉、删掉的不会跟着一起删
   const chosen = useMemo(() => ids.filter(id => picked.has(id)), [ids, picked])
+  const homes = useMemo(() => new Set(chosen.map(id => imageRef(id).batch)), [chosen])
+  const working = jobs.find(job => isActive(job) && job.batches.some(key => homes.has(key)))
 
   useLayoutEffect(() => {
     const element = box.current!
@@ -111,8 +117,7 @@ export function ImageList({ projectId, images, batchNames, currentId, onOpen, on
   useEffect(() => { toggleRef.current = toggle })
   const stableToggle = useMemo(() => (id: string, range: boolean) => toggleRef.current(id, range), [])
 
-  function stopPicking() {
-    setPicking(false)
+  function clear() {
     setPicked(new Set())
     anchor.current = null
   }
@@ -121,17 +126,18 @@ export function ImageList({ projectId, images, batchNames, currentId, onOpen, on
   const last = Math.min(images.length, Math.ceil((scroll.top + scroll.height) / row) + SPARE)
   return <>
     <div className="list-bar">
-      {picking ? <>
-        <button type="button" className="text-button" onClick={() => setPicked(new Set(chosen.length === ids.length ? [] : ids))}>
-          {chosen.length === ids.length && ids.length > 0 ? '全不选' : '全选'}</button>
-        <button type="button" className="text-button is-danger" disabled={chosen.length === 0} onClick={() => onDelete(chosen)}>
-          <Trash2 />删除 {formatCount(chosen.length)} 张</button>
-        <button type="button" className="text-button" onClick={stopPicking}>完成</button>
-      </> : <>
-        <span className="muted">{formatCount(images.length)} 张</span>
-        <button type="button" className="text-button" disabled={images.length === 0} onClick={() => setPicking(true)}><ListChecks />选择</button>
-      </>}
+      {picking ? <b role="status">已选 {formatCount(chosen.length)} 张</b> : <span className="muted">{formatCount(images.length)} 张</span>}
+      {picking && <button type="button" className="text-button" onClick={() => setPicked(new Set(chosen.length === ids.length ? [] : ids))}>
+        {chosen.length === ids.length && ids.length > 0 ? '全不选' : '全选'}</button>}
+      {/* 进去、出来是同一个按钮：键盘按完，焦点还在原处 */}
+      <TipButton className="text-button" hint={picking ? undefined : '勾几张，一起挪到另一批或者删掉。按住 Shift 点，中间的一起勾上'}
+        disabled={!picking && images.length === 0} onClick={() => { setPicking(!picking); clear() }}>{picking ? '完成' : <><ListChecks />选择</>}</TipButton>
     </div>
+    {picking && <div className="list-actions">
+      <TipButton className="button button-small" disabled={chosen.length === 0} why={working && `选中的图片所在的批次正在${working.title}，做完才能挪`}
+        onClick={() => setMoving(chosen)}><FolderInput />挪到另一批</TipButton>
+      <TipButton className="text-button is-danger" disabled={chosen.length === 0} onClick={() => onDelete(chosen)}><Trash2 />删除</TipButton>
+    </div>}
     <div className="list" ref={box} onScroll={event => setScroll({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })}>
       <div style={{ height: images.length * row }}>
         {images.slice(first, last).map((image, offset) => {
@@ -142,5 +148,7 @@ export function ImageList({ projectId, images, batchNames, currentId, onOpen, on
       </div>
       {images.length === 0 && <p className="muted list-empty">没有符合条件的图片</p>}
     </div>
+    {moving && <MoveDialog ids={moving} suggested={lastTo.current} onClose={() => setMoving(null)}
+      onMove={async choose => { lastTo.current = (await onMove(moving, choose)).key; clear() }} />}
   </>
 }

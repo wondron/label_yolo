@@ -223,3 +223,9 @@ export function isActive(job: Job): boolean {
 export function imageId({ batch, name }: ImageRef): string {
   return `${batch}/${name}`
 }
+
+/** imageId 反过来。 */
+export function imageRef(id: string): ImageRef {
+  const [batch, name] = id.split('/')
+  return { batch, name }
+}

@@ -56,7 +56,7 @@ export function isNarrowed(filter: Filter): boolean {
   return filter.status !== 'all' || filter.batch !== null || filter.classIds.length > 0 || filter.text.trim() !== ''
 }
 
-/** 正在看的那张被删掉以后去哪张：后面第一张还在的，没有就前面最近的。 */
+/** 正在看的那张被删掉、挪走以后去哪张：后面第一张还在的，没有就前面最近的。 */
 export function nextAfterDelete(order: readonly string[], gone: ReadonlySet<string>, current: string): string | null {
   const at = order.indexOf(current)
   return order.slice(at + 1).find(id => !gone.has(id)) ?? order.slice(0, Math.max(at, 0)).findLast(id => !gone.has(id)) ?? null

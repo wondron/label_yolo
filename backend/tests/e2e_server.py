@@ -1,6 +1,6 @@
 """给浏览器测试用的后端：和部署在服务器上一样要密码、只开放一个文件夹，数据全在临时目录，退出就删。
 
-python -m tests.e2e_server <端口> <放测试模型的文件夹>
+python -m tests.e2e_server <端口> <放测试模型和视频的文件夹>
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import uvicorn
 from app.bootstrap.application import create_app
 from app.core.settings import LoggingSettings, ModelSettings, ServerSettings, Settings, StorageSettings
 from tests.onnx_models import save_colour_model
-from tests.support import picture
+from tests.support import picture, video
 
 PASSWORD = "e2e-password"
 
@@ -30,9 +30,10 @@ def make_dataset(root: Path) -> None:
 
 
 if __name__ == "__main__":
-    port, model_dir = int(sys.argv[1]), Path(sys.argv[2])
-    model_dir.mkdir(parents=True, exist_ok=True)
-    save_colour_model(model_dir / "colours.onnx", names={0: "human", 1: "green", 2: "blue"})  # 红色的图里有「human」
+    port, files = int(sys.argv[1]), Path(sys.argv[2])
+    files.mkdir(parents=True, exist_ok=True)
+    save_colour_model(files / "colours.onnx", names={0: "human", 1: "green", 2: "blue"})  # 红色的图里有「human」
+    video(files / "clip.mp4")  # 5 秒，每秒抽一张是 5 张
     with tempfile.TemporaryDirectory(prefix="label-yolo-e2e-", ignore_cleanup_errors=True) as directory:
         temp = Path(directory)
         make_dataset(temp / "shared" / "old-dataset")

@@ -27,5 +27,5 @@ frontend/playwright-report/
 
 .vscode/settings.json
 
-# 浏览器测试现场生成的模型
+# 浏览器测试现场生成的模型和视频
 frontend/e2e/.tmp/

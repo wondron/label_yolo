@@ -78,6 +78,8 @@ class Project:
         self.size_cache: dict[str, tuple[int, int, tuple[int, int] | None]] = {}
         # 图片内容的指纹 -> 「批次/图片」，用来认出重复的图片；None 表示还没读
         self.image_hashes: dict[str, str] | None = None
+        # 开始往另一批挪图片时加一，挪完再加一：单数就是正在挪。不拿锁读列表的，靠它知道读的中间有没有图片换了地方
+        self.moves = 0
 
     @property
     def id(self) -> str:

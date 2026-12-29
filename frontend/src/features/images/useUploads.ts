@@ -91,7 +91,8 @@ export function useUploads(): Uploads {
     const ended = await Promise.allSettled(Array.from({ length: PARALLEL_IMAGES }, lane))
     const broken = ended.find(result => result.status === 'rejected')
     if (broken) throw broken.reason
-    if (work.stored === 0) await deleteBatch(project.id, batch).catch(() => {}) // 全是重复的：不留空批次
+    // 全是重复的：不留空批次。传的这段时间里可能有人往里挪了图片，那就不能删
+    if (work.stored === 0) await deleteBatch(project.id, batch, { onlyIfEmpty: true }).catch(() => {})
   }, [project.id, publish, refreshSoon])
 
   const sendVideo = useCallback(async (work: Work) => {

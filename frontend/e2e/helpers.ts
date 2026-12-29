@@ -4,6 +4,8 @@ import { expect, type Page, type TestInfo } from '@playwright/test'
 
 export const PASSWORD = 'e2e-password'
 export const MODEL = 'e2e/.tmp/colours.onnx'
+/** 5 秒的一段，每秒抽一张是 5 张。 */
+export const VIDEO = 'e2e/.tmp/clip.mp4'
 
 type Colour = readonly [red: number, green: number, blue: number]
 

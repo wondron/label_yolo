@@ -58,8 +58,11 @@ def rename_batch(state: StateDep, project: ProjectDep, key: BatchKey, body: Batc
     "/batches/{key}", status_code=204, summary="删除一批图片和它们的标注",
     description="不能恢复。有任务正在用这批图片时返回 BATCH_BUSY（409）。你电脑上原来的文件不受影响。", responses=errors(404, 409),
 )
-def delete_batch(state: StateDep, project: ProjectDep, key: BatchKey) -> None:
-    state.catalog.delete_batch(project, key)
+def delete_batch(
+    state: StateDep, project: ProjectDep, key: BatchKey,
+    only_if_empty: Annotated[bool, Query(description="只在里面没有图片时才删；有图片就留着，也返回 204")] = False,
+) -> None:
+    state.catalog.delete_batch(project, key, only_if_empty=only_if_empty)
 
 
 @router.post(
@@ -82,7 +85,7 @@ async def upload_image(
     "/videos", response_model=UploadedVideoResponse, status_code=202, summary="上传一个视频并抽帧",
     description=(
         "请求体就是视频文件本身。收完先检查能不能解码，然后排队抽帧，马上返回；进度看任务。"
-        "同一个视频再上传一次只补缺的帧，已有的帧和标注不动：可以用来接着抽，或者换更小的间隔。"
+        "同一个视频再上传一次只补缺的帧，已有的帧和标注不动，挪到别的批次去的帧也算已有：可以用来接着抽，或者换更小的间隔。"
     ),
     responses=errors(400, 409, 413, 415, 507), openapi_extra=FILE_BODY,
 )

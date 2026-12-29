@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { deleteImages, detectImage, getAnnotation, getAutoLabel, imageUrl } from '../../entities/api'
-import { imageId, type ImageEntry, type ImageStatus } from '../../entities/types'
+import { deleteImages, detectImage, getAnnotation, getAutoLabel, imageUrl, moveImages } from '../../entities/api'
+import { shortName } from '../../entities/images'
+import { imageId, imageRef, type BatchRecord, type ImageEntry, type ImageStatus } from '../../entities/types'
 import { errorMessage } from '../../shared/api'
 import { ConfirmDialog } from '../../shared/dialog'
 import { formatCount } from '../../shared/format'
@@ -14,10 +15,11 @@ import { useProject } from '../workspace/useProject'
 import { BoxCanvas, type BoxCanvasHandle } from './BoxCanvas'
 import { ClassPanel } from './ClassPanel'
 import { FilterBar } from './FilterBar'
-import { ImageList, shortName } from './ImageList'
+import { ImageList } from './ImageList'
 import { ProgressRibbon } from './ProgressRibbon'
 import { addBoxes, confirmSuggestion, replaceWithDetection, toggleSkipped, withBoxes, type Snapshot } from './editor'
 import { NO_FILTER, countByStatus, filterImages, isNarrowed, nextAfterDelete, type Filter } from './filter'
+import { countIn, movedText } from './move'
 import type { SaveState } from './saver'
 import { useSession } from './useSession'
 
@@ -35,7 +37,6 @@ const STATUS_TEXT: Record<ImageStatus, string> = {
 const MIN_LOOK_MS = 250
 
 const isOpen = (image: ImageEntry) => image.status === 'pending' || image.status === 'suggested'
-const toRef = (id: string) => ({ batch: id.split('/')[0], name: id.split('/')[1] })
 
 function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
@@ -45,7 +46,7 @@ export function AnnotatePage({ visible }: {
   /** 切到别的页时它还留着，只是藏起来，这时不理会按键。 */
   visible: boolean
 }) {
-  const { project, classes, batches, images, patchImage, dropImages, setClasses, needClassIds } = useProject()
+  const { project, classes, batches, images, refresh, patchImage, dropImages, relocateImages, setClasses, needClassIds } = useProject()
   const [{ image: asked }, navigate] = useRoute()
   const [filter, setFilter] = useState<Filter>(NO_FILTER)
   // 几万张图时重新筛一遍要一会儿：列表晚一拍跟上，打字和按钮不卡
@@ -72,8 +73,10 @@ export function AnnotatePage({ visible }: {
 
   const byId = useMemo(() => new Map(images.map(image => [imageId(image), image])), [images])
   const wanted = (visible ? asked : null) ?? lastId
+  // 不在原来那一批了，可能是挪走了：图片名全项目不重复，按名字找。
   // 地址里没说看哪张，或者那张不在了：从第一张还没定的开始
-  const current = (wanted === null ? undefined : byId.get(wanted)) ?? images.find(isOpen) ?? images[0] ?? null
+  const current = (wanted === null ? undefined : byId.get(wanted) ?? images.find(image => image.name === imageRef(wanted).name))
+    ?? images.find(isOpen) ?? images[0] ?? null
   const id = current && imageId(current)
 
   useEffect(() => {
@@ -125,6 +128,9 @@ export function AnnotatePage({ visible }: {
   }, [nextUrl])
 
   // -- 换图 ----------------------------------------------------------------------------------
+
+  /** 读不到、存不上，也可能是别的窗口把这张图挪走了：列表重新读过，就知道它现在在哪儿。 */
+  const lookAgain = () => void refresh().catch(() => {})
 
   /** 先把手上的存完；没存上就留在原地，让人看到为什么。 */
   const open = useCallback(async (target: string) => {
@@ -270,7 +276,7 @@ export function AnnotatePage({ visible }: {
       await session.abandon() // 图删了以后，不能再有它的标注写进来
     }
     try {
-      const { deleted } = await deleteImages(project.id, ids.map(toRef))
+      const { deleted } = await deleteImages(project.id, ids.map(imageRef))
       setNotice(`删除了 ${formatCount(deleted)} 张图片`)
     } catch (error) {
       if (openGone) { movingTo.current = null; reload() }
@@ -288,6 +294,42 @@ export function AnnotatePage({ visible }: {
     if (id === null || busy.current || !wasSeen()) return
     busy.current = true
     deleteNow([id]).catch(error => setNotice(errorMessage(error))).finally(() => { busy.current = false })
+  }
+
+  // -- 挪图片 --------------------------------------------------------------------------------
+
+  /**
+   * 把这些图挪到 choose 给的那一批，要新建的话它这时候才去建。正在看的那张也在里面时，先把没存的存好。
+   *
+   * 正在看的那张挪走以后，和删除一样去列表里的下一张：挪走的排到了别处，跟过去的话，手上这一批看到哪儿就找不着了。
+   * 列表里一张也不剩了，才接着看它。
+   */
+  async function moveNow(ids: string[], choose: () => Promise<BatchRecord>): Promise<BatchRecord> {
+    const holding = id !== null && ids.includes(id)
+    if (holding) movingTo.current = '（正在挪）'
+    let left = false
+    try {
+      if (holding && !await flush()) throw new Error('正在看的这张有改动没存上，所以一张也没有挪。先点「取消」，照画布上面写的处理好再来挪')
+      const to = await choose()
+      const going = new Set(ids.filter(item => imageRef(item).batch !== to.key))
+      const there = countIn(to.key, ids, images)
+      const { moved } = await moveImages(project.id, ids.map(imageRef), to.key).catch(async error => {
+        await refresh().catch(() => {}) // 可能已经过去了几张
+        throw error
+      })
+      if (holding && going.has(id)) {
+        const target = nextAfterDelete(shown.map(imageId), going, id) ?? imageId({ batch: to.key, name: imageRef(id).name })
+        setSelectedId(null)
+        setLastId(target)
+        navigate({ image: target }, { replace: true })
+        left = true
+      }
+      await relocateImages(going, to.key)
+      setNotice(movedText(to.name, { moved, there, gone: Math.max(0, ids.length - there - moved) }))
+      return to
+    } finally {
+      if (holding && !left) movingTo.current = null
+    }
   }
 
   // -- 键盘 ----------------------------------------------------------------------------------
@@ -354,7 +396,7 @@ export function AnnotatePage({ visible }: {
   return <div className="annotate">
     <aside className="images" aria-label="图片">
       <FilterBar filter={filter} counts={counts} batches={batches} classes={classes} searchRef={search} onChange={changeFilter} onSubmit={openFirstFound} />
-      <ImageList projectId={project.id} images={shown} batchNames={batchNames} currentId={id} onOpen={open} onDelete={setDoomed} />
+      <ImageList projectId={project.id} images={shown} batchNames={batchNames} currentId={id} onOpen={open} onDelete={setDoomed} onMove={moveNow} />
     </aside>
 
     <section className="work" aria-label="画布">
@@ -387,8 +429,8 @@ export function AnnotatePage({ visible }: {
           {saveState.kind === 'failed' && <Banner kind="error">{saveState.message}{' '}
             {saveState.conflict
               ? <button type="button" className="text-button" onClick={reload}>重新加载（这里没存的改动不要了）</button>
-              : <button type="button" className="text-button" onClick={() => void flush()}>再试一次</button>}</Banner>}
-          {session.loadError && <Banner kind="error">{session.loadError} <button type="button" className="text-button" onClick={reload}>再试一次</button></Banner>}
+              : <button type="button" className="text-button" onClick={() => { void flush(); lookAgain() }}>再试一次</button>}</Banner>}
+          {session.loadError && <Banner kind="error">{session.loadError} <button type="button" className="text-button" onClick={() => { reload(); lookAgain() }}>再试一次</button></Banner>}
           {modelError && <Banner kind="error" onDismiss={() => setModelError(null)}>{modelError}</Banner>}
         </>}
       </BoxCanvas>

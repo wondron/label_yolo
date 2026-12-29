@@ -58,8 +58,9 @@ export const createBatch = (id: string, name: string) =>
   request<BatchRecord>(`${project(id)}/batches`, { method: 'POST', json: { name }, action: '新建批次' })
 export const renameBatch = (id: string, key: string, name: string) =>
   request<null>(`${project(id)}/batches/${encodeURIComponent(key)}`, { method: 'PATCH', json: { name }, action: '改名' })
-export const deleteBatch = (id: string, key: string) =>
-  request<null>(`${project(id)}/batches/${encodeURIComponent(key)}`, { method: 'DELETE', action: '删除' })
+/** onlyIfEmpty：里面有图片就留着，不算出错。 */
+export const deleteBatch = (id: string, key: string, { onlyIfEmpty = false } = {}) =>
+  request<null>(`${project(id)}/batches/${encodeURIComponent(key)}${onlyIfEmpty ? '?only_if_empty=true' : ''}`, { method: 'DELETE', action: '删除' })
 export const uploadImage = (id: string, key: string, file: File, signal: AbortSignal) =>
   upload<ImageRef & { duplicate: boolean }>(`${project(id)}/batches/${encodeURIComponent(key)}/images`, file, {
     query: { name: file.name }, signal, action: '上传',
@@ -77,6 +78,10 @@ export const listImages = async (id: string, classes: boolean) =>
 export const deleteImages = (id: string, images: ImageRef[]) =>
   request<{ deleted: number }>(`${project(id)}/images/delete`, {
     method: 'POST', json: { images: images.map(({ batch, name }) => ({ batch, name })) }, action: '删除',
+  })
+export const moveImages = (id: string, images: ImageRef[], to: string) =>
+  request<{ moved: number }>(`${project(id)}/images/move`, {
+    method: 'POST', json: { images: images.map(({ batch, name }) => ({ batch, name })), to }, action: '挪动',
   })
 export const getAnnotation = (id: string, ref: ImageRef, signal?: AbortSignal) =>
   request<Annotation>(`${image(id, ref)}/annotation`, { signal, action: '读取标注' })

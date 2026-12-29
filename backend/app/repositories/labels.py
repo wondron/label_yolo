@@ -20,7 +20,7 @@ from pathlib import Path
 
 from app.core.enums import ImageStatus
 from app.core.errors import AppError
-from app.repositories.files import atomic_write, read_file, remove_file
+from app.repositories.files import atomic_write, copy_file, read_file, remove_file
 from app.repositories.projects import Project
 
 
@@ -173,6 +173,20 @@ class LabelsRepository:
         label_path, skip_path, auto_path = self._paths(project, key, name)
         for path in (auto_path, label_path, skip_path):
             remove_file(path)
+
+    def names(self, project: Project, key: str) -> set[str]:
+        """哪些图片有标注文件，哪一种都算。图片可能已经不在这一批了。"""
+        try:
+            files = os.listdir(project.labels_dir / key)
+        except FileNotFoundError:
+            return set()
+        return {file.rpartition(".")[0] for file in files}
+
+    def copy(self, project: Project, key: str, name: str, to: str) -> None:
+        """在 to 这一批里也放一份一模一样的标注文件。要拿着 project.lock，那边要有文件夹、没有这张图的标注。"""
+        for source, target in zip(self._paths(project, key, name), self._paths(project, to, name)):
+            if source.exists():
+                copy_file(source, target)
 
     # -- 模型标的框 ----------------------------------------------------------------------------
 

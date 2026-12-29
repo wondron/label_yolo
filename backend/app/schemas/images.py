@@ -81,12 +81,24 @@ class ImageRef(BaseModel):
     name: Key
 
 
+_ImageRefs = Annotated[list[ImageRef], Field(min_length=1, max_length=100_000)]
+
+
 class DeleteImagesRequest(BaseModel):
-    images: list[ImageRef] = Field(min_length=1, max_length=100_000)
+    images: _ImageRefs
 
 
 class DeleteImagesResponse(BaseModel):
     deleted: int
+
+
+class MoveImagesRequest(BaseModel):
+    images: _ImageRefs
+    to: Key = Field(description="挪到哪一批")
+
+
+class MoveImagesResponse(BaseModel):
+    moved: int = Field(description="真的挪了几张；不在了的、本来就在那一批里的不算")
 
 
 class BoxItem(BaseModel):

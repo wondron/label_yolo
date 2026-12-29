@@ -41,7 +41,7 @@ class Job:
     subject: str  # 对谁做：视频名、模型名……
     target: str | None = field(default=None, kw_only=True)  # 训练的是哪个分类器：页面靠它找到自己的任务
     work: Callable[[Job], str] = field(repr=False)  # 干活；返回完成后给人看的一句话
-    batches: frozenset[str] = frozenset()  # 要用到哪几批图片：做的时候不许删它们
+    batches: frozenset[str] = frozenset()  # 要用到哪几批图片：做的时候不许删它们，也不许挪进挪出
     clean_up: Callable[[], None] | None = field(default=None, repr=False)  # 不管成没成，最后都要做的
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     created_at: str = field(default_factory=utc_now)
@@ -131,7 +131,7 @@ class JobManager:
 
     @contextmanager
     def hold(self, project_id: str, batches: Iterable[str]) -> Iterator[None]:
-        """拿着这几批图片期间，不会有任务在用它们，也不会有新的开始用。删除前要先拿着。"""
+        """拿着这几批图片期间，不会有任务在用它们，也不会有新的开始用。删除、挪动前要先拿着。"""
         keys = frozenset(batches)
         with self._changed:
             self._refuse_busy(project_id, keys)
@@ -147,7 +147,7 @@ class JobManager:
             if job.active and job.project_id == project_id and job.batches & batches:
                 raise AppError("BATCH_BUSY", f"这批图片正在{job.title}，请等它做完，或者先停止")
         if any((project_id, key) in self._held for key in batches):
-            raise AppError("BATCH_BUSY", "这批图片正在被删除，请稍后再试")
+            raise AppError("BATCH_BUSY", "这批图片正在被删除或者挪动，请稍后再试")
 
     # -- 干活的线程 ----------------------------------------------------------------------------
 
