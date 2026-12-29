@@ -6,6 +6,16 @@ test.beforeEach(async ({ page }) => { await login(page) })
 const dialog = (page: Page) => page.locator('dialog[open]')
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
 
+/** 装作不认识 closedby 的浏览器：点外面、连按 Esc 都得页面自己管。 */
+async function forgetClosedby(page: Page) {
+  await page.addInitScript(() => {
+    delete (HTMLDialogElement.prototype as { closedBy?: string }).closedBy
+    const set = Element.prototype.setAttribute
+    Element.prototype.setAttribute = function (name, value) { if (name !== 'closedby') set.call(this, name, value) }
+  })
+  await page.reload()
+}
+
 test('确认删除：焦点先在取消上，顺手一个回车删不掉东西', async ({ page }, info) => {
   await openProject(page, '删一批', ['human'])
   await uploadFolder(page, imageFolder(info, '照片', 2), 2)
@@ -23,51 +33,57 @@ test('确认删除：焦点先在取消上，顺手一个回车删不掉东西',
   await expect(page.locator('main')).toBeFocused() // 那个按钮也跟着没了，从内容区接着走
 })
 
-test('弹窗：没填过的点外面就关，填到一半的点歪了还在；里面又开一层时 Esc 只关上面那层', async ({ page }) => {
-  await button(page, '新建项目').click()
-  await expect(dialog(page).getByLabel('名字')).toBeFocused()
-  await page.mouse.click(5, 450)
-  await expect(dialog(page)).toHaveCount(0)
+for (const old of [false, true]) {
+  const where = old ? '（不认识 closedby 的浏览器）' : ''
 
-  await button(page, '新建项目').click()
-  await dialog(page).getByLabel('名字').fill('填了一半')
-  await page.mouse.click(5, 450)
-  await expect(dialog(page).getByLabel('名字')).toHaveValue('填了一半')
-  await page.keyboard.press('Escape')
-  await expect(dialog(page)).toHaveCount(0)
+  test(`弹窗：没填过的点外面就关，填到一半的点歪了还在；里面又开一层时 Esc 只关上面那层${where}`, async ({ page }) => {
+    if (old) await forgetClosedby(page)
+    await button(page, '新建项目').click()
+    await expect(dialog(page).getByLabel('名字')).toBeFocused()
+    await page.mouse.click(5, 450)
+    await expect(dialog(page)).toHaveCount(0)
 
-  await button(page, '打开已有项目').click()
-  await button(page, '浏览…').click()
-  await expect(dialog(page)).toHaveCount(2)
-  await expect(button(page, 'old-dataset')).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(dialog(page)).toHaveCount(1)
-  await expect(button(page, '浏览…')).toBeFocused()
-})
+    await button(page, '新建项目').click()
+    await dialog(page).getByLabel('名字').fill('填了一半')
+    await page.mouse.click(5, 450)
+    await expect(dialog(page).getByLabel('名字')).toHaveValue('填了一半')
+    await page.keyboard.press('Escape')
+    await expect(dialog(page)).toHaveCount(0)
 
-test('正在提交时连按 Esc，弹窗不会自己没了；这时登录过期，登录完接着提交', async ({ page, context }, info) => {
-  await openProject(page, '改名', ['human'])
-  await uploadFolder(page, imageFolder(info, '照片', 1), 1)
-  await button(page, '给「照片」改名').click()
-  await dialog(page).getByLabel('名字').fill('门口')
+    await button(page, '打开已有项目').click()
+    await button(page, '浏览…').click()
+    await expect(dialog(page)).toHaveCount(2)
+    await expect(button(page, 'old-dataset')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog(page)).toHaveCount(1)
+    await expect(button(page, '浏览…')).toBeFocused()
+  })
 
-  let release = () => {}
-  await page.route('**/batches/*', async route => { await new Promise<void>(done => { release = done }); await route.continue() }, { times: 1 })
-  await context.clearCookies() // 登录过期了，页面还不知道
-  await button(page, '保存').click()
-  await expect(button(page, '保存')).toHaveAttribute('aria-disabled', 'true')
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  await expect(dialog(page)).toHaveCount(1)
-  release()
+  test(`正在提交时连按 Esc，弹窗不会自己没了；这时登录过期，登录完接着提交${where}`, async ({ page, context }, info) => {
+    if (old) await forgetClosedby(page)
+    await openProject(page, '改名', ['human'])
+    await uploadFolder(page, imageFolder(info, '照片', 1), 1)
+    await button(page, '给「照片」改名').click()
+    await dialog(page).getByLabel('名字').fill('门口')
 
-  await page.getByLabel('访问密码').fill(PASSWORD) // 盖在弹窗上面，点得到
-  await button(page, '登录').click()
-  await expect(dialog(page)).toHaveCount(1)
-  await expect(dialog(page).getByLabel('名字')).toHaveValue('门口')
-  await button(page, '保存').click()
-  await expect(page.locator('.batch-name')).toHaveText('门口')
-})
+    let release = () => {}
+    await page.route('**/batches/*', async route => { await new Promise<void>(done => { release = done }); await route.continue() }, { times: 1 })
+    await context.clearCookies() // 登录过期了，页面还不知道
+    await button(page, '保存').click()
+    await expect(button(page, '保存')).toHaveAttribute('aria-disabled', 'true')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(dialog(page)).toHaveCount(1)
+    release()
+
+    await page.getByLabel('访问密码').fill(PASSWORD) // 盖在弹窗上面，点得到
+    await button(page, '登录').click()
+    await expect(dialog(page)).toHaveCount(1)
+    await expect(dialog(page).getByLabel('名字')).toHaveValue('门口')
+    await button(page, '保存').click()
+    await expect(page.locator('.batch-name')).toHaveText('门口')
+  })
+}
 
 test('输入法选字时按回车，不会把拼音存成类别名', async ({ page }) => {
   await openProject(page, '输入法', ['human'], 'classes')
