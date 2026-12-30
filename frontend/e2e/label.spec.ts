@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { MODEL, boxes, drawBox, imageFolder, login, openProject, saved, uploadFolder } from './helpers'
+import { MODEL, addStripes, annotate, boxes, drawBox, imageFolder, login, openProject, pointAt, saved, uploadFolder } from './helpers'
 
 test.beforeEach(async ({ page }) => { await login(page) })
 
@@ -52,6 +52,73 @@ test('画框、改类别、撤销，自动存好，刷新后还在', async ({ pa
   await expect(page.locator('.chip.is-done small')).toHaveText('2')
 })
 
+test('框上的字：平时不写，鼠标停在哪个框上写哪个的，选中的一直写着', async ({ page }) => {
+  const id = await openProject(page, '框上的字', ['human', 'head'])
+  await addStripes(page, id, '两张', 2)
+  const { images: [first, second] } = await (await page.request.get(`/api/projects/${id}/images`)).json() as { images: { batch: string; name: string }[] }
+  const human = { class_id: 0, x1: 0.1, y1: 0.2, x2: 0.55, y2: 0.8 }
+  const head = { class_id: 1, x1: 0.45, y1: 0.2, x2: 0.9, y2: 0.6 } // 和 human 挨着，压住它一条
+  await annotate(page, id, first, 'done', [human, head])
+  await annotate(page, id, second, 'suggested', [{ ...human, confidence: 0.91 }, { ...head, x1: 0.96, x2: 1, confidence: 0.47 }])
+  await page.goto(`/#/p/${id}/annotate?image=${first.batch}/${first.name}`)
+  await page.reload()
+  const labels = page.locator('.canvas-label')
+  const highlighted = page.locator('.canvas-surface rect.is-hovered')
+  await expect(boxes(page)).toHaveCount(2)
+  await expect(labels).toHaveCount(0)
+
+  await pointAt(page, 0.2, 0.4)
+  await expect(labels).toHaveText(['human'])
+  await expect(highlighted).toHaveCount(1)
+  await pointAt(page, 0.7, 0.4)
+  await expect(labels).toHaveText(['head'])
+  await pointAt(page, 0.05, 0.05) // 没有框的地方
+  await expect(labels).toHaveCount(0)
+  await expect(highlighted).toHaveCount(0)
+  await pointAt(page, 0.2, 0.4)
+  await expect(labels).toHaveText(['human'])
+  await page.mouse.move(5, 5) // 画布外面
+  await expect(labels).toHaveCount(0)
+
+  await pointAt(page, 0.2, 0.4)
+  await expect(labels).toHaveText(['human'])
+  await pointAt(page, 0.5, 0.4) // 两个框压着的地方：写着哪个，点一下选中的就是哪个
+  await expect(labels).toHaveText(['head'])
+  await page.mouse.down()
+  await page.mouse.up()
+  await pointAt(page, 0.2, 0.4)
+  await expect(labels).toHaveText(['head', 'human'])
+  await page.keyboard.down('h') // 暂时不显示框
+  await expect(labels).toHaveCount(0)
+  await page.keyboard.up('h')
+  await expect(labels).toHaveText(['head', 'human'])
+  await pointAt(page, 0.05, 0.05)
+  await expect(labels).toHaveText(['head'])
+
+  await page.keyboard.press('Escape') // 取消选中
+  await expect(labels).toHaveCount(0)
+  await page.keyboard.press('2')
+  await page.mouse.down()
+  await pointAt(page, 0.5, 0.75) // 正在画一个 head，比 human 还大，鼠标到了 human 上：只写手上这个的
+  await expect(labels).toHaveText(['head'])
+  await page.keyboard.press('Escape') // 不画了
+  await expect(labels).toHaveText(['human'])
+  await page.mouse.up()
+
+  await page.keyboard.press('w') // 下一张是模型标的，等确认。鼠标没动，也写上
+  await expect(labels).toHaveText(['human 91%'])
+  await pointAt(page, 0.98, 0.4) // 框贴着图片右边，字放不下：往左挪，不切掉
+  await expect(labels).toHaveText(['head 47%'])
+  await expect(labels).toBeInViewport({ ratio: 0.9 })
+  await pointAt(page, 0.2, 0.4)
+  await page.mouse.wheel(0, -2000)
+  await page.mouse.wheel(0, -2000)
+  const canvas = (await page.locator('.canvas-surface').boundingBox())!
+  await expect.poll(async () => (await boxes(page).first().boundingBox())!.x).toBeLessThan(canvas.x - 50) // 放大到框的左边在画面外
+  await expect(labels).toHaveText(['human 91%'])
+  await expect(labels).toBeInViewport({ ratio: 0.9 })
+})
+
 test('模型先标一遍，人确认过的才导出', async ({ page }, info) => {
   test.slow()
   const id = await openProject(page, '模型', ['head', 'human'])
@@ -80,6 +147,7 @@ test('模型先标一遍，人确认过的才导出', async ({ page }, info) => 
   await expect(page.getByText('自动标注完成：看了 4 张，在 4 张里标出 4 个框，等你确认')).toBeVisible({ timeout: 60_000 })
 
   await page.getByRole('button', { name: '一张张看' }).click()
+  await pointAt(page, 0.5, 0.5) // 框占满整张图：换到下一张，鼠标也还停在框上
   await expect(page.locator('.canvas-label')).toContainText('human')
   for (const place of ['2 / 4', '3 / 4']) {
     await page.waitForTimeout(300) // 刚显示出来的四分之一秒里按 S 不算，免得连按两下

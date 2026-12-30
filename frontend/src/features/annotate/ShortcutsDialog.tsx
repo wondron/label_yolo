@@ -20,6 +20,7 @@ const GROUPS: readonly { title: string; keys: readonly (readonly [string, string
     ['Shift + Delete', '直接删除这张图片，不能恢复'],
   ] },
   { title: '看清楚', keys: [
+    ['停在框上', '显示它是哪个类别；选中的框一直显示'],
     ['滚轮', '缩放；右下角能直接填倍率'],
     ['空格 + 拖动', '挪动画面，按住中键拖也行'],
     ['F', '整张图放进画布'],

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { MODEL, addStripes, login, openProject } from './helpers'
+import { MODEL, addStripes, login, openProject, pointAt } from './helpers'
 
 test.beforeEach(async ({ page }) => { await login(page) })
 
@@ -58,6 +58,7 @@ test('建一个分类器，训练好，自动标注时用上', async ({ page }) 
   await expect(page.getByText('自动标注完成：看了 2 张，在 2 张里标出 2 个框，分类器挑出 1 个「back」，等你确认')).toBeVisible({ timeout: 60_000 })
 
   await page.getByRole('button', { name: '一张张看' }).click()
+  await pointAt(page, 0.5, 0.5) // 框占满整张图：停在上面才写着是哪个类别
   await expect(page.locator('.canvas-label')).toContainText('human') // 横条纹的
   await page.keyboard.press('w')
   await expect(page.locator('.canvas-label')).toContainText('back') // 竖条纹的

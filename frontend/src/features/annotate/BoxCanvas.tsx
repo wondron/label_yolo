@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react'
+import {
+  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref,
+} from 'react'
 import { classColor, classTextColor, className } from '../../entities/classes'
 import { LoaderCircle, Maximize, Maximize2, Minimize2, Minus, Plus } from '../../shared/icons'
 import { isChoosingWord } from '../../shared/keyboard'
@@ -71,9 +73,12 @@ export function BoxCanvas({
   const [draft, setDraft] = useState<EditorBox | null>(null)
   const [spaceHeld, setSpaceHeld] = useState(false)
   const [panning, setPanning] = useState(false)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [zoomText, setZoomText] = useState<string | null>(null)
   const drag = useRef<Drag | null>(null)
   const hovering = useRef(false)
+  /** 鼠标停在画布的哪儿；不在画布上，或者在改大小的方块上（点它不会换选中的框），是 null。 */
+  const pointer = useRef<Point | null>(null)
   /** 人还没自己缩放、拖动过：画面跟着窗口的大小走。 */
   const fitted = useRef(true)
 
@@ -179,6 +184,18 @@ export function BoxCanvas({
     vertical.current?.setAttribute('transform', `translate(${at.x} 0)`)
   }
 
+  const shown = useMemo(() => !active || hideBoxes ? []
+    : draft?.id === DRAFT_ID ? [...boxes, draft] : boxes.map(box => box.id === draft?.id ? draft : box), [active, hideBoxes, boxes, draft])
+
+  /** 鼠标停在哪个框上，也就是这时点一下会选中哪个。正按着的时候不换，免得一路闪。 */
+  const findHovered = useCallback(() => {
+    if (drag.current) return
+    const at = pointer.current
+    setHoveredId(at && image && viewport ? boxAt(shown, toFraction(viewport, image, at))?.id ?? null : null)
+  }, [shown, image, viewport])
+  // 鼠标没动，下面的框却可能换了：缩放、换图、删掉一个框
+  useLayoutEffect(findHovered, [findHovered])
+
   function onPointerDown(event: PointerEvent<SVGSVGElement>) {
     if (!image || !viewport || drag.current) return
     const pan = event.button === 1 || (event.button === 0 && spaceHeld)
@@ -204,6 +221,8 @@ export function BoxCanvas({
   function onPointerMove(event: PointerEvent<SVGSVGElement>) {
     const at = position(event)
     moveCrosshair(at)
+    pointer.current = drag.current?.kind === 'resize' || (event.target as Element).hasAttribute('data-handle') ? null : at
+    findHovered()
     const current = drag.current
     if (!current || !image || !viewport) return
     if (current.kind === 'pan') {
@@ -225,6 +244,7 @@ export function BoxCanvas({
   function onPointerUp() {
     const current = drag.current
     cancelDrag()
+    findHovered()
     if (!current || current.kind === 'pan' || !image || !viewport) return
     if (current.kind !== 'resize' && !current.started) {
       onSelect(boxAt(boxes, toFraction(viewport, image, current.from))?.id ?? null)
@@ -238,9 +258,15 @@ export function BoxCanvas({
     } else onChange(boxes.map(box => box.id === draft.id ? draft : box), draft.id)
   }
 
-  const shown = !active || hideBoxes ? []
-    : draft?.id === DRAFT_ID ? [...boxes, draft] : boxes.map(box => box.id === draft?.id ? draft : box)
   const selected = shown.find(box => box.id === (draft?.id ?? selectedId))
+  const hovered = draft ? undefined : shown.find(box => box.id === hoveredId && box !== selected)
+  // 存着不重画：几百个框的图上，鼠标从一个框移到另一个，只画 hovered 那一个
+  const rects = useMemo(() => image && viewport && shown.map(box => {
+    const color = classColor(box.class_id)
+    return <rect key={box.id} {...toScreen(viewport, image, box)} data-box={box.id}
+      className={`${box === selected ? 'is-selected' : ''} ${suggested ? 'is-suggested' : ''}`}
+      stroke={color} fill={color} fillOpacity={box === selected ? 0.2 : 0.05} />
+  }), [shown, selected, suggested, image, viewport])
 
   return <div className="canvas" ref={root}>
     <div className={`canvas-surface ${panning || spaceHeld ? 'is-panning' : ''}`} ref={surface}>
@@ -258,13 +284,10 @@ export function BoxCanvas({
       <svg role="application" aria-label={`标注画布，${boxes.length} 个框`}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={cancelDrag}
         onPointerEnter={() => { hovering.current = true }}
-        onPointerLeave={() => { hovering.current = false; moveCrosshair(null) }}>
-        {image && viewport && shown.map(box => {
-          const color = classColor(box.class_id)
-          return <rect key={box.id} {...toScreen(viewport, image, box)} data-box={box.id}
-            className={`${box === selected ? 'is-selected' : ''} ${suggested ? 'is-suggested' : ''}`}
-            stroke={color} fill={color} fillOpacity={box === selected ? 0.2 : 0.05} />
-        })}
+        onPointerLeave={() => { hovering.current = false; moveCrosshair(null); pointer.current = null; findHovered() }}>
+        {rects}
+        {image && viewport && hovered && <rect {...toScreen(viewport, image, hovered)} className={`is-hovered ${suggested ? 'is-suggested' : ''}`}
+          stroke={classColor(hovered.class_id)} fill={classColor(hovered.class_id)} fillOpacity={0.15} />}
         <line ref={horizontal} className="crosshair" x1="0" x2="100%" visibility="hidden" />
         <line ref={vertical} className="crosshair" y1="0" y2="100%" visibility="hidden" />
         {image && viewport && selected && draft?.id !== DRAFT_ID && HANDLES.map(handle => {
@@ -275,11 +298,16 @@ export function BoxCanvas({
             stroke={classColor(selected.class_id)} />
         })}
       </svg>
-      {image && viewport && shown.map(box => {
-        const { x, y } = toScreen(viewport, image, box)
-        return <span key={box.id} className="canvas-label" aria-hidden="true"
-          style={{ left: x - 1, top: Math.max(y, 20), background: classColor(box.class_id), color: classTextColor(box.class_id) }}
-        >{className(classes, box.class_id)}{suggested && typeof box.confidence === 'number' && ` ${Math.round(box.confidence * 100)}%`}</span>
+      {/* 只有选中的和鼠标停着的才写字：全写上的话，挨得近的框会互相盖住 */}
+      {image && viewport && [selected, hovered].map(box => {
+        if (!box) return null
+        const { x, y, width } = toScreen(viewport, image, box)
+        const left = clamp(0, x - 1, x + width) // 框的左边在画面外：字贴着画布的边，框整个出去了才跟着出去
+        const room = Math.max(container.width - left, 0) // 右边放不下就往左挪
+        return <span key={box.id} className="canvas-label" aria-hidden="true" style={{
+          left, top: Math.max(y, 20), translate: `min(0px, ${room}px - 100%)`,
+          background: classColor(box.class_id), color: classTextColor(box.class_id),
+        }}>{className(classes, box.class_id)}{suggested && typeof box.confidence === 'number' && ` ${Math.round(box.confidence * 100)}%`}</span>
       })}
       {failedUrl === imageUrl
         ? <p className="canvas-note" role="alert">这张图片打不开，文件可能被移动或删除了</p>

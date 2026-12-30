@@ -97,6 +97,7 @@
 .canvas-surface rect { stroke-width: 2; forced-color-adjust: none; }
 .canvas-surface rect.is-suggested { stroke-dasharray: 7 4; }
 .canvas-surface rect.is-selected { cursor: move; }
+.canvas-surface rect.is-hovered { stroke-width: 3; pointer-events: none; } /* 盖在那个框上面的，鼠标照样点到下面的 */
 .canvas-surface .handle { fill: #fff; }
 .handle-nw, .handle-se { cursor: nwse-resize; }
 .handle-ne, .handle-sw { cursor: nesw-resize; }

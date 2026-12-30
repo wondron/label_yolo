@@ -65,6 +65,14 @@ export async function uploadFolder(page: Page, folder: string, count: number) {
   await expect(page.getByText(`传完了，${count} / ${count} 张`)).toBeVisible()
 }
 
+/** 直接用接口写一张图的标注。 */
+export async function annotate(page: Page, id: string, image: { batch: string; name: string }, status: string, boxes: readonly object[]) {
+  const annotation = `/api/projects/${id}/images/${image.batch}/${image.name}/annotation`
+  const { version } = await (await page.request.get(annotation)).json() as { version: string }
+  const saved = await page.request.put(annotation, { data: { version, status, boxes } })
+  expect(saved.status()).toBe(200)
+}
+
 /** 四个角各一个 100 像素见方的框，再加一个整张 200 像素见方的。 */
 const FIVE = [[0, 0, 0.5, 0.5], [0.5, 0, 1, 0.5], [0, 0.5, 0.5, 1], [0.5, 0.5, 1, 1], [0, 0, 1, 1]] as const
 
@@ -81,14 +89,8 @@ export async function addStripes(page: Page, id: string, batchName: string, coun
     const upright = index % 2
     const thick = 6 + seed * 5 % 9 // 粗细、从哪儿开始，每张不一样
     const content = bitmap((x, y) => Math.floor(((upright ? x : y) + seed * 3) / thick) % 2 ? [235, 235, 235] : [20, 20, 20], seed, 200, 200)
-    const { batch, name } = await (await page.request.post(`${project}/batches/${key}/images?name=${index}.bmp`, { data: content })).json() as { batch: string; name: string }
-    if (!marked) continue
-    const annotation = `${project}/images/${batch}/${name}/annotation`
-    const { version } = await (await page.request.get(annotation)).json() as { version: string }
-    const saved = await page.request.put(annotation, {
-      data: { version, status: 'done', boxes: FIVE.map(([x1, y1, x2, y2]) => ({ class_id: marked[upright], x1, y1, x2, y2 })) },
-    })
-    expect(saved.status()).toBe(200)
+    const image = await (await page.request.post(`${project}/batches/${key}/images?name=${index}.bmp`, { data: content })).json() as { batch: string; name: string }
+    if (marked) await annotate(page, id, image, 'done', FIVE.map(([x1, y1, x2, y2]) => ({ class_id: marked[upright], x1, y1, x2, y2 })))
   }
 }
 
@@ -100,6 +102,14 @@ export async function drawBox(page: Page, from: [number, number], to: [number, n
   await page.mouse.down()
   await page.mouse.move(...at(to), { steps: 5 })
   await page.mouse.up()
+}
+
+/** 鼠标移到图片上的一点：占图片宽高的比例，和标注里的坐标一样。图片还没显示出来就等它。 */
+export async function pointAt(page: Page, x: number, y: number) {
+  const image = page.locator('.canvas-surface > img')
+  await expect(image).toBeVisible()
+  const { x: left, y: top, width, height } = (await image.boundingBox())!
+  await page.mouse.move(left + width * x, top + height * y)
 }
 
 export const boxes = (page: Page) => page.locator('.canvas-surface rect[data-box]')
