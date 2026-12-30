@@ -114,12 +114,14 @@ class ExportTest(AppCase):
     def test_the_zip_holds_the_same_files(self):
         self.finish(self.ok(self.export(), 202))
         name = self.ok(self.client.get(f"{self.url}/exports"))["exports"][0]["name"]
+        (self.root / "exports" / name / "labels" / "train.cache").write_bytes(b"x")  # 在服务器上训练过
         response = self.client.get(f"{self.url}/exports/{name}/download")
         self.assertIn("filename*=UTF-8''", response.headers["content-disposition"])
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             self.assertIsNone(archive.testzip())
             self.assertIn(f"{name}/data.yaml", archive.namelist())
             self.assertNotIn(f"{name}/summary.json", archive.namelist())
+            self.assertNotIn(f"{name}/labels/train.cache", archive.namelist())
             self.assertEqual(archive.read(f"{name}/images/train/{self.names[0]}.png"), picture(0))
         self.ok(self.client.delete(f"{self.url}/exports/{name}"), 204)
         self.assertEqual(self.ok(self.client.get(f"{self.url}/exports"))["exports"], [])

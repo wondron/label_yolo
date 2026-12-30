@@ -41,6 +41,7 @@ T = TypeVar("T")
 _SEED = 0  # 图片不变，每次分出来的训练集和验证集就不变
 _SUMMARY = "summary.json"
 _ZIP_CHUNK = 2**20
+_TRAINER_CACHE = ".cache"  # 训练过以后，ultralytics 在 labels/ 里留下的；记的是这台机器上的路径，拷到别处没有用
 
 
 @dataclass(slots=True)
@@ -170,7 +171,7 @@ def zip_folder(folder: Path) -> Iterator[bytes]:
     sink = _Sink()
     with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as archive:  # type: ignore[arg-type]
         for path in sorted(folder.rglob("*")):
-            if not path.is_file() or path.name == _SUMMARY:
+            if not path.is_file() or path.name == _SUMMARY or path.suffix == _TRAINER_CACHE:
                 continue
             entry = zipfile.ZipInfo.from_file(path, f"{folder.name}/{path.relative_to(folder).as_posix()}", strict_timestamps=False)
             with path.open("rb") as source, archive.open(entry, "w") as target:
