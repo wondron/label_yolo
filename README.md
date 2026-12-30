@@ -238,9 +238,9 @@ cd frontend && npm ci && npm run dev      # http://localhost:5185，/api 自动�
 cd backend && python -m unittest discover -s tests -t .
 cd frontend && npm test                   # 画框、筛选、保存这些逻辑
 npx playwright install chromium           # 第一次要装浏览器
-npm run build && npm run test:e2e         # 用真的浏览器连真的后端走一遍，数据在临时目录
+npm run build && npm run test:e2e         # 用真的浏览器连真的后端走一遍
 ```
 
-浏览器测试默认用 `python` 启动后端，要用别的就设环境变量 `E2E_PYTHON`。真的训练分类器的测试（后端几个、浏览器一个）要装 PyTorch，没装会跳过。
+浏览器测试默认用 `python` 启动后端，要用别的就设环境变量 `E2E_PYTHON`。测试的数据在 `frontend/e2e/.tmp` 里，不进 git，下次开跑时自动清掉，不会越攒越多。真的训练分类器的测试（后端几个、浏览器一个）要装 PyTorch，没装会跳过。
 
 后端是 FastAPI，接口文档在 `/docs`。`backend/app` 里：`api` 是接口，`services` 是导入、自动标注、训练分类器、导出这些过程，`repositories` 管文件怎么存，`clients` 是解码图片视频、跑模型和训练分类器用的模型（只有它用 PyTorch，训练时才加载），`workers` 是后台任务。前端是 React + TypeScript，`frontend/src/features` 里一个页面一个文件夹，各页共用的弹窗、提示、按钮说明在 `frontend/src/shared`，样式在 `frontend/src/styles`。

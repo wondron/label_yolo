@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
-// 连着真的后端跑：数据在临时目录，图片和模型现场生成。先 npm run build，再 npm run test:e2e
+// 连着真的后端跑：数据在 e2e/.tmp，后端每次启动先清掉上次的；图片和模型现场生成。先 npm run build，再 npm run test:e2e
 const port = Number(process.env.E2E_PORT ?? 8399)
 const python = process.env.E2E_PYTHON ?? 'python'
 
