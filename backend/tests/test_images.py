@@ -54,6 +54,28 @@ class UploadTest(AppCase):
                     wanted_red, _, wanted_blue = expected.getpixel(point)
                     self.assertEqual(red > blue, wanted_red > wanted_blue, point)
 
+    def test_a_jpeg_always_ends_properly(self):
+        """结尾不是 FF D9 的 JPEG：看得见，也标得了，可是训练时 ultralytics 要另写一份，写不了就整张丢掉。"""
+        whole = photo(1)
+        note = b"\xff\xfe\x00\x06\xff\xd9\0\0"  # 一段注释，里面正好有 FF D9：缩略图里也会有
+        noted = whole[:2] + note + whole[2:]
+        for title, data, expected in (
+            ("规整的", whole, whole),
+            ("后面多了东西", whole + b"\0extra", whole),
+            ("多的东西里也有 FF D9", whole + b"\0\xff\xd9extra", whole + b"\0\xff\xd9"),
+            ("少了结尾", whole[:-2], None),
+            ("少了结尾，前面有一个 FF D9", noted[:-2], None),
+            ("只有一半多", whole[: len(whole) * 3 // 4], None),
+        ):
+            with self.subTest(title):
+                stored, suffix = upright(data, ".jpg", 95)
+                self.assertEqual((stored[-2:], suffix), (b"\xff\xd9", ".jpg"))
+                if expected is not None:
+                    self.assertEqual(stored, expected)
+                with Image.open(io.BytesIO(stored)) as picture:
+                    picture.load()  # 缺了一截的话，Pillow 会在这里报错
+                    self.assertEqual(picture.size, (60, 40))
+
     def test_the_list_only_has_images_the_page_can_open(self):
         key, names = self.add_images(2)
         for stray in ("手工放进来的 图.jpg", ".写到一半.jpg.tmp", "a.b.png", "Thumbs.db"):

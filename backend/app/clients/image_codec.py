@@ -16,6 +16,7 @@ from app.core.constants import THUMB_JPEG_QUALITY, THUMB_LONG_SIDE
 from app.core.errors import AppError
 
 _ORIENTATION_TAG = 0x0112
+_JPEG_START, _JPEG_END = b"\xff\xd8", b"\xff\xd9"
 
 
 def decode_image(data: bytes, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
@@ -53,6 +54,17 @@ def _orientation(data: bytes) -> int:
         return 1
 
 
+def _trimmed_jpeg(data: bytes) -> bytes | None:
+    """去掉 JPEG 结尾后面多出来的东西，像素不变；图片本身就缺了一截的，返回 None。"""
+    trimmed = data[: data.rfind(_JPEG_END) + len(_JPEG_END)]
+    try:
+        with Image.open(io.BytesIO(trimmed)) as picture:
+            picture.load()  # 要完整地解一遍：缺了一截的 OpenCV 不报错，这里会
+    except Exception:
+        return None
+    return trimmed
+
+
 def _turn(image: np.ndarray, orientation: int) -> np.ndarray:
     if orientation in (5, 6, 7, 8):  # 先沿左上到右下的对角线翻，再左右或上下翻，凑出 90° 的几种
         image = cv2.transpose(image)
@@ -64,15 +76,20 @@ def upright(data: bytes, suffix: str, quality: int) -> tuple[bytes, str]:
     """检查图片能不能解码，返回要存的内容和扩展名。
 
     带旋转标记的照片把像素转正再存：浏览器认这个标记，有的训练程序不认，不转的话框和图会对不上。
+    JPEG 要好好收尾（FF D9），不然 ultralytics 训练时会另写一份，写不了就整张丢掉：后面多了东西的（有的手机、摄像头会这样）
+    去掉多的；缺了一截的，比如没下载完，OpenCV 照样解得出来，按解出来的样子重新存。
     别的原样存，一个字节也不改。
     """
     image = decode_image(data)
     if image is None:
         raise AppError("IMAGE_UNREADABLE", "这个文件不是图片，或者已经损坏")
     orientation = _orientation(data)
-    if orientation not in range(2, 9):
-        return data, suffix
-    return encode_jpeg(_turn(image, orientation), quality), ".jpg"
+    if orientation in range(2, 9):
+        return encode_jpeg(_turn(image, orientation), quality), ".jpg"
+    if data.startswith(_JPEG_START) and not data.endswith(_JPEG_END):
+        trimmed = _trimmed_jpeg(data)
+        return (encode_jpeg(image, quality), ".jpg") if trimmed is None else (trimmed, suffix)
+    return data, suffix
 
 
 def make_thumbnail(data: bytes) -> bytes:
