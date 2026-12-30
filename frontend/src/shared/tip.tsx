@@ -9,6 +9,35 @@ declare module 'react' {
 /** 不认识 interestfor 的浏览器，退回系统自带的 title。 */
 const CAN_HINT = 'interestForElement' in HTMLButtonElement.prototype
 
+/** 浏览器要弹说明了，发在气泡上。source 是哪个按钮的。 */
+interface InterestEvent extends Event { readonly source: Element | null }
+
+/** 鼠标最后一次移动到了哪儿。 */
+let mouse = { x: NaN, y: NaN }
+if (CAN_HINT) document.addEventListener('pointermove', event => { if (event.pointerType === 'mouse') mouse = { x: event.clientX, y: event.clientY } }, true)
+
+/** 焦点刚自动还到它上面的按钮。visited：后来人把鼠标移上来了，现在还在上面。 */
+interface Hushed { readonly button: Element; visited: boolean }
+let hushed: Hushed | null = null
+
+/**
+ * 弹窗关掉，焦点自动还给了打开它的按钮。在浏览器看来和人走过去的一样，过半秒就弹它的说明，所以先拦着，
+ * 等人真的来看：鼠标移上来停住，或者焦点走开以后再走回来。
+ */
+export function hushTip(button: Element | null) {
+  if (!(button instanceof HTMLElement && 'interestForElement' in button)) return // 焦点在别的上面，比如那个按钮也没了
+  const state: Hushed = hushed = { button, visited: false }
+  const listening = new AbortController()
+  const { signal } = listening
+  // 鼠标没动、只是盖在上面的弹窗没了，也会发 pointerenter，坐标和最后一次移动时一样：不算人移上来的
+  button.addEventListener('pointerenter', event => { state.visited = event.clientX !== mouse.x || event.clientY !== mouse.y }, { signal })
+  button.addEventListener('pointerleave', () => { state.visited = false }, { signal })
+  button.addEventListener('blur', () => {
+    if (hushed === state) hushed = null
+    listening.abort()
+  }, { signal })
+}
+
 interface Tip {
   text: string
   /** 快捷键，写法和 aria-keyshortcuts 一样：Control+Z。 */
@@ -27,7 +56,10 @@ export function useTip(content: Tip | null): { attrs: ComponentProps<'button'> &
   const clicked = useRef(false)
   const setBubble = useCallback((element: HTMLSpanElement | null) => {
     bubble.current = element
-    element?.addEventListener('interest', event => { if (clicked.current) event.preventDefault() })
+    element?.addEventListener('interest', event => {
+      const returned = hushed !== null && hushed.button === (event as InterestEvent).source && !hushed.visited
+      if (clicked.current || returned) event.preventDefault()
+    })
   }, [])
   if (!content) return { attrs: {}, tip: null }
   const { text, keys, extra = false, beside = false } = content

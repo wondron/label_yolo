@@ -85,6 +85,51 @@ for (const old of [false, true]) {
   })
 }
 
+test('弹窗关掉，焦点自动还回按钮：它的说明气泡不会自己冒出来，人来看才出来', async ({ page }, info) => {
+  await openProject(page, '说明气泡', ['human'])
+  await uploadFolder(page, imageFolder(info, '照片', 1), 1)
+  // 封面显示出来的时候会长高，把按钮往下顶：不等它的话，鼠标刚停上去，按钮就从下面跑掉了
+  await expect(page.locator('.card-cover img')).toHaveJSProperty('complete', true)
+  const opener = button(page, '给「照片」改名')
+  const tip = page.locator('.tip:popover-open')
+  /** 等一秒，看弹着哪些。浏览器停半秒就弹，page.clock 管不到它，只能真等。 */
+  const tipsAfterWait = async () => {
+    await page.waitForTimeout(1000)
+    return tip.allTextContents()
+  }
+
+  await opener.hover()
+  expect(await tipsAfterWait()).toEqual(['改名']) // 该出来的，这样等得到：下面等不到就是真的没有
+  await opener.click()
+  await dialog(page).getByRole('button', { name: '取消' }).click()
+  await expect(opener).toBeFocused()
+  expect(await tipsAfterWait()).toEqual([])
+  await opener.hover()
+  await expect(tip).toHaveText('改名')
+
+  await opener.click()
+  await expect(dialog(page)).toHaveCount(1)
+  await page.keyboard.press('Escape') // 鼠标没动过，弹窗没了又正好在按钮上
+  await expect(opener).toBeFocused()
+  expect(await tipsAfterWait()).toEqual([])
+  await page.mouse.move(5, 5)
+  await opener.hover()
+  await expect(tip).toHaveText('改名')
+  await page.mouse.move(5, 5)
+
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(tip).toHaveText('改名')
+  await page.keyboard.press('Enter')
+  await expect(dialog(page)).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(opener).toBeFocused()
+  expect(await tipsAfterWait()).toEqual([])
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(tip).toHaveText('改名')
+})
+
 test('输入法选字时按回车，不会把拼音存成类别名', async ({ page }) => {
   await openProject(page, '输入法', ['human'], 'classes')
   const name = page.getByLabel('类别「human」的名字')

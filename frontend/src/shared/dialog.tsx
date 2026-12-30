@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import { LoaderCircle, X } from './icons'
 import { focusMain } from './page'
-import { TipButton } from './tip'
+import { TipButton, hushTip } from './tip'
 import { Banner } from './ui'
 
 /** 不认识 closedby 的浏览器，点外面关掉要自己来。 */
@@ -29,6 +29,7 @@ export function Modal({ closedby, onClose, children, ...rest }: Omit<ComponentPr
     element.querySelector<HTMLElement>('[data-autofocus]')?.focus({ preventScroll: true }) // 内容比窗口长时，还是从开头看起
     return () => {
       element.close()
+      hushTip(document.activeElement)
       // 那个按钮也一起没了的时候（删掉的就是那一行），焦点放到内容区
       requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) focusMain() })
     }
