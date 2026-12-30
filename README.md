@@ -120,9 +120,13 @@ docker compose restart
    yolo detect train model=yolo11n.pt data=解压出来的文件夹/data.yaml epochs=100 imgsz=640
    ```
 
-   在服务器上训练就不用下载，页面上能直接复制 `data.yaml` 的路径（用 Docker 时那是容器里的路径，`/data` 对应 `DATA_DIR`）。
+   - `model=` 换成别的也一样，比如 `yolo26x.pt`。大的、小的可以配合着用：数据还不多、还没查干净的时候训练大的，导出成 ONNX 传回来，让它帮着标新图片；数据弄好以后再训练小的，放到设备上。
+   - 在服务器上训练就不用下载，页面上能直接复制 `data.yaml` 的路径（用 Docker 时那是容器里的路径，`/data` 对应 `DATA_DIR`）。
+   - ultralytics 要用 8.4.167 或更新的版本。YOLO26 从 8.4 开始才有；更早的版本检查数据集时可能会改写图片文件，而在服务器上，导出来的图片和项目里的是同一份。
+   - 开始训练时看一眼 `Scanning` 开头的那两行，`corrupt` 应该是 0。不是 0 的话，下面会写出是哪几张，它们不会拿来训练。
+   - 类别名里有中文的话，第一次训练会先下载一个 22 MB 的字体，下完才开始。网慢就先下好，放到 `~/.config/Ultralytics/Arial.Unicode.ttf`；完全不能上网时它会跳过，只是它画出来的图上中文是方块。
 
-模型要用 ultralytics 导出的 ONNX 检测模型：`yolo export model=best.pt format=onnx`。YOLOv8、YOLO11、YOLO26 都可以，`nms`、`half`、`dynamic` 怎么选都行。
+模型要用 ultralytics 导出的 ONNX 检测模型：`yolo export model=best.pt format=onnx`。YOLOv8、YOLO11、YOLO26 从 n 到 x 都可以；`imgsz`、`nms`、`dynamic`、`quantize=16`（旧版本叫 `half`）怎么选都行。没有显卡也能用大模型，只是慢一些：`yolo26x` 标一张图，14 核的处理器大约 0.35 秒，RTX 4060 大约 0.04 秒。
 
 ### 常用的键
 
