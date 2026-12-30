@@ -85,8 +85,25 @@ def read_dataset_classes(root: Path) -> dict[int, str]:
     return {}
 
 
+def _cut_to_image(parts: list[str]) -> list[str]:
+    """框伸到图片外面的部分切掉。
+
+    有的数据集连画面外面的身体也框进来（比如 CrowdHuman），ultralytics 训练时照用，这里不能当成坏的不要：不要就是漏标。
+    只管中心在图片里的。中心在外面的，多半写的是像素，不是比例：原样留着，box_from_line 不会要它。
+    """
+    try:
+        x, y, width, height = map(float, parts[1:])
+    except ValueError:
+        return parts
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        return parts
+    left, right = max(x - width / 2, 0.0), min(x + width / 2, 1.0)
+    top, bottom = max(y - height / 2, 0.0), min(y + height / 2, 1.0)
+    return [parts[0], *map(str, ((left + right) / 2, (top + bottom) / 2, right - left, bottom - top))]
+
+
 def read_boxes(data: bytes) -> Iterator[Box | None]:
-    """每行一个框，看不懂的行给 None。分割标注（一圈点）取它的外接矩形；带置信度的不要那一列。"""
+    """每行一个框，看不懂的行给 None。分割标注（一圈点）取它的外接矩形；带置信度的不要那一列；伸到图片外面的切掉。"""
     for line in data.decode("utf-8-sig", errors="replace").splitlines():
         parts = line.split()
         if not parts:
@@ -99,7 +116,7 @@ def read_boxes(data: bytes) -> Iterator[Box | None]:
                 continue
             left, right, top, bottom = min(points[::2]), max(points[::2]), min(points[1::2]), max(points[1::2])
             parts = [parts[0], *map(str, ((left + right) / 2, (top + bottom) / 2, right - left, bottom - top))]
-        yield box_from_line(parts[:5], (5,)) if len(parts) in (5, 6) else None
+        yield box_from_line(_cut_to_image(parts[:5]), (5,)) if len(parts) in (5, 6) else None
 
 
 class _ClassMatcher:

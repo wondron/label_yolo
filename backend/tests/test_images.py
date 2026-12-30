@@ -211,6 +211,25 @@ class FolderTest(AppCase):
         boxes = self.annotation(first["batch"], first["name"])["boxes"]
         self.assertEqual([(item["class_id"], round(item["x1"], 3), round(item["y2"], 3)) for item in boxes], [(0, 0.2, 0.8)])
 
+    def test_boxes_reaching_outside_are_cut(self):
+        """人被画面边挡住一半，有的数据集也按整个人框：切到图片边上，不能丢。写成像素的才不要。"""
+        root = self.folder("人\n人头\n")
+        lines = (
+            "0 0.95 0.5 0.3 0.8",  # 右边伸出去
+            "1 0.1 0.3 0.4 1.4",  # 左边、上面、下面都伸出去，比图片还高
+            "0 0.5 0.5 0.2 0.2",  # 在里面的一点不变
+            "0 1.2 0.5 0.6 0.4",  # 中心在图片外面
+            "0 320 240 100 80",  # 像素
+        )
+        (root / "labels" / "train" / "0.txt").write_text("\n".join(lines), "utf-8")
+        self.assertIn("2 个框没有要", self.finish(self.ok(self.bring(root), 202)))
+        first = self.images()[0]
+        boxes = self.annotation(first["batch"], first["name"])["boxes"]
+        self.assertEqual(
+            [(item["class_id"], *(round(item[side], 6) for side in ("x1", "y1", "x2", "y2"))) for item in boxes],
+            [(0, 0.8, 0.1, 1.0, 0.9), (1, 0.0, 0.0, 0.3, 1.0), (0, 0.4, 0.4, 0.6, 0.6)],
+        )
+
     def test_importing_again_changes_nothing_a_person_did(self):
         root = self.folder("人\n人头\n")
         self.finish(self.ok(self.bring(root), 202))
