@@ -2,14 +2,18 @@
 
 import io
 import json
+import threading
 import unittest
 import zipfile
+from datetime import datetime
+from unittest import mock
 
 import yaml
 
 from app.core.enums import SplitMode
 from app.core.errors import AppError
-from app.services.export_dataset import split_images
+from app.services.export_dataset import ExportDataset, split_images
+from app.workers.jobs import JobManager
 from tests.support import AppCase, box, picture
 
 
@@ -27,7 +31,7 @@ class ExportTest(AppCase):
         return self.client.post(f"{self.url}/exports", json=body)
 
     def exported(self, **more) -> dict:
-        """导出一次，看完里面有什么就删掉：名字精确到秒，留着的话下一次可能重名。"""
+        """导出一次，看完里面有什么就删掉。"""
         name = self.ok(self.export(**more), 202)["subject"]
         self.finish(self.ok(self.client.get(f"{self.url}/jobs"))["jobs"][0])
         folder = self.root / "exports" / name
@@ -131,6 +135,101 @@ class ExportTest(AppCase):
         label.write_text("9 0.5 0.5 0.1 0.1\n", "utf-8")  # 项目没有的类别
         self.assertIn("类别编号 9", self.wait(self.ok(self.export(), 202))["error"])
         self.assertEqual(list((self.root / "exports").iterdir()), [])
+
+
+class SameSecondTest(AppCase):
+    """导出的名字精确到秒，这里把时间停住：几次导出都落在同一秒里。"""
+
+    NAME = "行人_检测_20261229_010203"
+
+    def setUp(self):
+        super().setUp()
+        clock = mock.patch("app.services.export_dataset.datetime")
+        clock.start().now.return_value = datetime(2026, 12, 29, 1, 2, 3)
+        self.addCleanup(clock.stop)
+        # 同一批图片正在导出时不能再交一次（BATCH_BUSY），所以各用各的批次
+        self.batches: dict[str, list[str]] = {}
+        for number in range(3):
+            key, names = self.add_images(2, name=f"第{number}批", first_seed=number * 10)
+            for name in names:
+                self.ok(self.save(key, name, [box()]))
+            self.batches[key] = names
+
+    def export(self, key: str) -> dict:
+        body = {"batches": [key], "split": "tail", "val_ratio": 0.5}
+        return self.ok(self.client.post(f"{self.url}/exports", json=body), 202)
+
+    def folders(self) -> list[str]:
+        """连没写完的也算。"""
+        return sorted(path.name for path in (self.root / "exports").iterdir())
+
+    def check_whole(self, name: str, key: str) -> None:
+        """这一份是完整的，里面正好是这一批的图片。"""
+        folder = self.root / "exports" / name
+        self.assertEqual(
+            {path.name for path in folder.iterdir()}, {"images", "labels", "data.yaml", "classes.txt", "summary.json"}
+        )
+        for kind in ("images", "labels"):
+            self.assertEqual(sorted(path.stem for path in (folder / kind).glob("*/*")), sorted(self.batches[key]))
+        self.assertEqual(json.loads((folder / "summary.json").read_text("utf-8"))["name"], name)
+
+    def test_each_gets_its_own_name(self):
+        """正在写的、还在排队的、已经导出好的，都算有这个名字了。"""
+        first, second, third = self.batches
+        writing, gate = threading.Event(), threading.Event()
+        self.addCleanup(gate.set)
+        link = ExportDataset._link
+
+        def wait_at_the_gate(source, target):
+            writing.set()
+            gate.wait(30)
+            link(source, target)
+
+        with mock.patch.object(ExportDataset, "_link", staticmethod(wait_at_the_gate)):
+            jobs = [self.export(first)]
+            self.assertTrue(writing.wait(30))
+            jobs += [self.export(second), self.export(third)]
+            self.assertEqual(self.folders(), [f".{self.NAME}.tmp"])  # 第一个正写着，后面两个还没开始
+            gate.set()
+            for job in jobs:
+                self.finish(job)
+        self.assertEqual([job["subject"] for job in jobs], [self.NAME, f"{self.NAME}_2", f"{self.NAME}_3"])
+        self.assertEqual(self.folders(), [self.NAME, f"{self.NAME}_2", f"{self.NAME}_3"])
+        for job, key in zip(jobs, self.batches):
+            self.check_whole(job["subject"], key)
+
+        fourth = self.export(first)
+        self.finish(fourth)
+        self.assertEqual(fourth["subject"], f"{self.NAME}_4")
+        # 删掉的那个名字空出来了，下一次就用它
+        for name in (f"{self.NAME}_2", self.NAME):
+            self.ok(self.client.delete(f"{self.url}/exports/{name}"), 204)
+            again = self.export(third)
+            self.finish(again)
+            self.assertEqual(again["subject"], name)
+            self.check_whole(name, third)
+        self.check_whole(f"{self.NAME}_3", third)
+
+    def test_two_requests_at_once(self):
+        """一个刚起好名字、任务还没交上去，另一个正好进来：不能起成同一个。"""
+        first, second, _ = self.batches
+        submit = JobManager.submit
+        late: list[dict] = []
+        other = threading.Thread(target=lambda: late.append(self.export(second)))
+
+        def let_the_other_in(jobs, job, **more):
+            if other.ident is None:
+                other.start()
+                other.join(0.5)  # 没拦住它的话，这时它已经交上去了
+            return submit(jobs, job, **more)
+
+        with mock.patch.object(JobManager, "submit", let_the_other_in):
+            early = self.export(first)
+            other.join(30)
+        self.assertEqual([early["subject"], late[0]["subject"]], [self.NAME, f"{self.NAME}_2"])
+        for job, key in ((early, first), (late[0], second)):
+            self.finish(job)
+            self.check_whole(job["subject"], key)
 
 
 class SplitTest(unittest.TestCase):

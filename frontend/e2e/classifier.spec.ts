@@ -79,7 +79,6 @@ test('导出时把两个类别并成一个，不想并的可以不勾', async ({
   await expect(latest.getByText('导出时「back」并进了「human」。')).toBeVisible()
 
   await merge.uncheck()
-  await page.waitForTimeout(1000) // 导出的名字精确到秒，同一秒里再导一次会重名、做不成
   await page.getByRole('button', { name: '导出 6 张' }).click()
   await expect(page.locator('.exports > li')).toHaveCount(2)
   await expect(latest.locator('thead th')).toHaveText(['', '图片', '没有目标的', 'human', 'back', 'hat'])

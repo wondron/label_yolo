@@ -14,6 +14,7 @@ import json
 import os
 import random
 import shutil
+import threading
 import zipfile
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
@@ -192,6 +193,7 @@ class ExportDataset:
         self._labels = labels
         self._classes = classes
         self._jobs = jobs
+        self._naming = threading.Lock()  # 起名字用的，见 start
 
     def start(
         self, project: Project, *, keys: Sequence[str], mode: SplitMode, val_ratio: float, merge: Mapping[int, int]
@@ -203,12 +205,23 @@ class ExportDataset:
         merge_classes(classes, merge)
         keys = list(dict.fromkeys(keys))
         train, val = split_images([self._done(project, key) for key in keys], mode, val_ratio)
-        name = f"{slugify(project.info.name, fallback='dataset')}_{datetime.now():%Y%m%d_%H%M%S}"
-        return self._jobs.submit(Job(
-            kind=JobKind.EXPORT, project_id=project.id, title="导出", subject=name,
-            work=lambda job: self._run(project, name, mode, val_ratio, merge, train, val, job),
-            batches=frozenset(keys), total=len(train) + len(val),
-        ))
+        # 起好名字到交上去，中间不能插进来另一次导出，不然两次会起成同一个。
+        # 不用 project.lock：正在挪图片时它一直被占着，那时要马上回「这批图片正在用」，不能等到挪完
+        with self._naming:
+            name = self._free_name(project)
+            return self._jobs.submit(Job(
+                kind=JobKind.EXPORT, project_id=project.id, title="导出", subject=name,
+                work=lambda job: self._run(project, name, mode, val_ratio, merge, train, val, job),
+                batches=frozenset(keys), total=len(train) + len(val),
+            ))
+
+    def _free_name(self, project: Project) -> str:
+        """<项目名>_<年月日_时分秒>，同一秒里已经有了就在后面加编号：_2、_3……要拿着 _naming，到任务交上去为止。"""
+        base = f"{slugify(project.info.name, fallback='dataset')}_{datetime.now():%Y%m%d_%H%M%S}"
+        # 在排队的、正在写的也算有了。先看任务再看文件夹：反过来的话，正好在这中间写完的那个，两边都看不到
+        coming = {job.subject for job in self._jobs.list(project.id) if job.kind is JobKind.EXPORT and job.active}
+        names = (base if n == 1 else f"{base}_{n}" for n in range(1, 10_000))
+        return next(name for name in names if name not in coming and not (project.exports_dir / name).exists())
 
     def _done(self, project: Project, key: str) -> list[tuple[str, str]]:
         self._batches.get(project, key)
