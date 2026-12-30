@@ -1,4 +1,4 @@
-"""后台任务：抽帧、从文件夹导入、自动标注、训练分类器、导出。
+"""后台任务：抽帧、从文件夹导入、自动标注、训练分类器、标注质检、导出。
 
 三条队伍各跑各的（导入、模型、导出），同一条里一个接一个，所以标注到一半也能导入新图片，而显卡一次只跑一个模型。
 任务只在内存里：后端重启就没了，但已经做完的部分都在，重新开始一次会接着做。
@@ -23,7 +23,7 @@ logger = logging.getLogger("jobs")
 
 _LANES = {
     JobKind.EXTRACT: "import", JobKind.FOLDER: "import", JobKind.AUTO_LABEL: "model", JobKind.TRAIN: "model",
-    JobKind.EXPORT: "export",
+    JobKind.LABEL_CHECK: "model", JobKind.EXPORT: "export",
 }
 _KEEP = 100  # 做完的记住最近多少个
 _STOP_TIMEOUT_SECONDS = 20.0  # 够它做完手上这一份；加载模型停不下来
@@ -40,7 +40,7 @@ class Job:
     title: str  # 在做什么：抽帧、自动标注……
     subject: str  # 对谁做：视频名、模型名……
     target: str | None = field(default=None, kw_only=True)  # 训练的是哪个分类器：页面靠它找到自己的任务
-    work: Callable[[Job], str] = field(repr=False)  # 干活；返回完成后给人看的一句话
+    work: Callable[[Job], str] | None = field(repr=False)  # 干活；返回完成后给人看的一句话。做完就放掉
     batches: frozenset[str] = frozenset()  # 要用到哪几批图片：做的时候不许删它们，也不许挪进挪出
     clean_up: Callable[[], None] | None = field(default=None, repr=False)  # 不管成没成，最后都要做的
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -195,5 +195,6 @@ class JobManager:
                 job.clean_up()
             except OSError as exc:  # 留着也只占地方，下次启动会清
                 logger.warning("任务 %s 的收尾没做成：%s", job.id, exc)
+        job.work = job.clean_up = None  # 做完的任务只留着给人看：干活时用到的东西可能很大，不能跟着一直占着内存
         job.note = None
         job.status = status  # 最后改：看到「结束」的人也一定能看到结果

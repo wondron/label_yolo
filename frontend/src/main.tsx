@@ -4,6 +4,7 @@ import './styles/base.css'
 import './styles/parts.css'
 import './styles/shell.css'
 import './styles/pages.css'
+import './styles/check.css'
 import './styles/annotate.css'
 import App from './App'
 

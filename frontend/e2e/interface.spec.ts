@@ -220,7 +220,8 @@ test('刚交的任务：之前发出去、晚到的那次读取不会把它从�
 test('每一页：标签上的标题跟着变，只有一个一级标题；手机上从抽屉换页，不会左右晃', async ({ page }, info) => {
   await openProject(page, '换页', ['human'])
   await uploadFolder(page, imageFolder(info, '照片', 3), 3)
-  const pages = [['标注', /^标注/], ['图片', /^图片/], ['类别', /^类别/], ['分类器', '分类器'], ['自动标注', '自动标注'], ['导出', '导出']] as const
+  const pages = [['标注', /^标注(，|$)/], ['图片', /^图片/], ['类别', /^类别/], ['分类器', '分类器'], ['自动标注', '自动标注'], ['标注质检', '标注质检'],
+    ['导出', '导出']] as const
   for (const phone of [false, true]) {
     if (phone) await page.setViewportSize({ width: 390, height: 844 })
     for (const [title, link] of pages) {

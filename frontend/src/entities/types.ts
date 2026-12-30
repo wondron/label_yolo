@@ -104,7 +104,7 @@ export interface ClassUsage { id: number; name: string; done_boxes: number; othe
 
 export interface Job {
   id: string
-  kind: 'extract' | 'folder' | 'auto_label' | 'export' | 'train'
+  kind: 'extract' | 'folder' | 'auto_label' | 'export' | 'train' | 'label_check'
   title: string
   subject: string
   /** 训练的是哪个分类器（它的 name）；别的任务是 null。 */
@@ -197,6 +197,80 @@ export interface BoxCounts {
   /** 每个类别至少要有几个够大的，才能训练。 */
   needed: number
   batches: BatchBoxes[]
+}
+
+/** 标注质检里的一处差异。missing 漏标：模型找到了，标注里没有；extra 多标：反过来；class 类别不同；shifted 没对齐。 */
+export type DifferenceKind = 'missing' | 'extra' | 'class' | 'shifted'
+
+/** apply 按模型的改标注；keep 看过了不改；undo 撤销这两种。 */
+export type FixAction = 'apply' | 'keep' | 'undo'
+
+export interface Difference {
+  /** 在这张图里的编号，处理时用它指这一处。 */
+  id: number
+  /** open 还没处理；applied 按模型的改了；kept 不改。 */
+  state: 'open' | 'applied' | 'kept'
+  kind: DifferenceKind
+  /** 标注的框；漏标的没有。 */
+  label: Box | null
+  /** 模型的框；多标的没有。 */
+  found: Box | null
+  /** 两个框的重叠；只有一个框时没有。 */
+  iou: number | null
+}
+
+/** 和模型对不上的一张图片。 */
+export interface CheckedImage extends ImageRef {
+  width: number
+  height: number
+  /** 检查时差多少，列表按它从大到小排。以后处理了也不变。 */
+  score: number
+  /** 检查以后标注变过。 */
+  changed: boolean
+  /** 不再是标好的图片了（删了、跳过了，或者标注读不出来）：没有可处理的。 */
+  gone: boolean
+  /** 还差着的，和按模型改过的。在别处改好了的不再列，所以可能是空的。 */
+  differences: Difference[]
+}
+
+/** 一个类别：比过几个它的标注框，几种差异各几处。wrong：标注是这一类，模型说是别的类。 */
+export interface CheckedClass { class_id: number; labels: number; missing: number; extra: number; wrong: number; shifted: number }
+
+/** 最近一次标注质检的设置和汇总。 */
+export interface LabelCheck {
+  /** 每检查一次换一个。 */
+  id: string
+  status: Job['status']
+  model: string
+  confidence: number
+  iou: number
+  device: string | null
+  batches: string[]
+  total: number
+  done: number
+  /** 真的比了几张：开始以后又跳过的、读不出来的不算。 */
+  compared: number
+  unreadable: number
+  /** 对不上的有几张，其中几张还有没处理的。 */
+  differing: number
+  open: number
+  /** 检查时每种差异各几处，处理以后也不变。 */
+  counts: Record<DifferenceKind, number>
+  classes: CheckedClass[]
+  /** 模型标不出来的类别，和它们有几个框没比。 */
+  skipped: { class_id: number; boxes: number }[]
+  error: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface CheckedImages {
+  /** 是哪一次检查的；没检查过是 null。 */
+  check: string | null
+  total: number
+  offset: number
+  open: number
+  images: CheckedImage[]
 }
 
 export type SplitMode = 'tail' | 'batch' | 'random'

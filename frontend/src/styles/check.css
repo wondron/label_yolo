@@ -1,0 +1,136 @@
+/* 标注质检：右边是设置，左边是汇总、对不上的图片；和放大看。 */
+
+/* 四种差异的颜色：避开琥珀色（那是「等你确认」），色觉不同的人两两也分得开，白字压得上去。旁边都另有编号和文字 */
+.kind-missing { --kind: #1f4aa9; }
+.kind-extra { --kind: #d7112f; }
+.kind-class { --kind: #9d4ce3; }
+.kind-shifted { --kind: #207e5d; }
+.kind-dot { display: inline-block; flex-shrink: 0; width: .625rem; height: .625rem; border-radius: 3px; background: var(--kind); forced-color-adjust: none; }
+.kind-number, .shot-number { min-width: 1.125rem; padding: 0 .25rem; border-radius: 4px; background: var(--kind); color: #fff; font-size: .6875rem; font-style: normal; font-weight: 700; line-height: 1.125rem; text-align: center; forced-color-adjust: none; }
+
+.check-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: .875rem; }
+@container main (width >= 52rem) {
+  .check-columns { grid-template-columns: minmax(0, 1fr) 18.5rem; align-items: start; }
+  .check-columns > :first-child { grid-area: 1 / 2; }
+  .check-columns > :last-child { grid-area: 1 / 1; }
+}
+
+/* -- 设置 --------------------------------------------------------------------------------- */
+
+.check-settings .field select { width: 100%; }
+.check-classes-used { display: grid; gap: .375rem; font-size: .8125rem; }
+.check-classes-used .tags small { font-size: .75rem; }
+.panel-body + .check-batches { border-top: 1px solid var(--line); }
+.check-batches legend { float: left; display: flex; align-items: center; justify-content: space-between; width: 100%; padding: .75rem 1.125rem .125rem; font-size: .875rem; font-weight: 600; } /* 浮起来才像普通的一行：不然会骑在上面那条线上 */
+.check-batches legend .check { font-size: .8125rem; font-weight: 400; }
+.check-batches .checklist { clear: both; max-height: 15rem; overflow-y: auto; overscroll-behavior: contain; }
+.check-batches .checklist li { min-height: 2rem; }
+
+/* -- 汇总 --------------------------------------------------------------------------------- */
+
+.figures { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .75rem 0; padding: .875rem .25rem; }
+.figures > div { display: grid; align-content: start; padding: 0 .875rem; }
+.figures > div + div { border-inline-start: 1px solid var(--line); }
+.figures dt { display: flex; align-items: center; gap: .375rem; color: var(--ink-mid); font-size: .8125rem; white-space: nowrap; }
+.figures dd { font-size: 1.25rem; font-weight: 700; line-height: 1.5; }
+.figures dd + dd { color: var(--muted); font-size: .75rem; font-weight: 400; line-height: 1.6; }
+@container main (width < 62rem) {
+  .figures { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .figures > :nth-child(3n + 1) { border-inline-start-color: transparent; }
+}
+.check-classes { font-size: .8125rem; }
+.check-classes thead { border-top: 1px solid var(--line); }
+.check-classes th, .check-classes td { padding-block: .3125rem; white-space: nowrap; }
+.check-classes :is(th, td):not(:first-child) { text-align: end; }
+.count-button { min-width: 2rem; padding: 0 .5rem; border: 1px solid var(--second-line); border-radius: 6px; background: var(--second-soft); color: var(--primary); font-weight: 600; text-align: end; }
+.count-button[aria-pressed='true'] { border-color: var(--primary); background: var(--primary); color: #fff; }
+@media (hover: hover) { .count-button:hover:not([aria-pressed='true']) { border-color: #c2d2ff; background: #e9efff; } }
+
+/* -- 对不上的图片 -------------------------------------------------------------------------- */
+
+.checked-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .875rem; padding: .625rem 1.125rem; border-bottom: 1px solid var(--line); background: var(--panel-head); font-size: .8125rem; }
+.checked-filters select { max-width: 14rem; min-height: 2rem; border-radius: 8px; font-size: .8125rem; }
+.segments { display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); }
+.segments button { display: inline-flex; align-items: center; gap: .3125rem; padding: .1875rem .625rem; border: 1px solid transparent; border-radius: 6px; color: var(--ink-mid); white-space: nowrap; }
+.segments button[aria-pressed='true'] { border-color: #d5dfee; background: var(--panel); color: var(--primary); font-weight: 700; }
+.segments button:focus-visible { outline-offset: -2px; }
+.checked-key { padding: .75rem 1.125rem 0; font-size: .8125rem; line-height: 1.7; }
+.checked-key i { display: inline-block; width: 1.125rem; margin-inline: .125rem .3125rem; border-top: 2px solid var(--ink-mid); vertical-align: middle; }
+.checked-key .is-dashed { border-top-style: dashed; }
+.checked-empty { display: flex; align-items: center; justify-content: center; gap: .5rem; padding: 2.5rem 1.125rem; font-size: .8125rem; }
+.checked-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap: .875rem; padding: .875rem 1.125rem; transition: opacity .15s; }
+.checked-list[aria-busy='true'] { opacity: .6; }
+.checked-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; padding: 0 1.125rem 1rem; font-size: .8125rem; }
+
+.checked { display: flex; flex-direction: column; min-width: 0; overflow: clip; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.checked.is-done .checked-picture { opacity: .7; }
+/* 刚从标注页回来，去之前看的就是它 */
+.checked.is-marked { border-color: var(--primary); animation: marked 1.8s ease-out; }
+@keyframes marked { 0%, 35% { box-shadow: 0 0 0 4px rgb(44 86 160 / .4); } 100% { box-shadow: 0 0 0 4px transparent; } }
+@media (prefers-reduced-motion: reduce) { .checked.is-marked { animation: none; } }
+.checked-picture { --shot-height: 15rem; display: grid; place-items: center; width: 100%; min-height: 9rem; background: var(--canvas); cursor: zoom-in; }
+.checked-picture:focus-visible { outline-offset: -2px; }
+.checked-body { display: flex; flex: 1; flex-direction: column; gap: .5rem; padding: .625rem .75rem .5rem; }
+.checked-head { display: flex; align-items: baseline; gap: .5rem; font-size: .8125rem; }
+.checked-head p { display: flex; flex: 1; gap: .5rem; min-width: 0; }
+.checked-head :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.checked-head b { flex-shrink: 0; max-width: 100%; color: var(--ink-strong); font-size: .875rem; }
+.checked-head small { color: var(--muted); font-size: .8125rem; }
+.checked-head .pill { flex-shrink: 0; }
+.checked-done { --icon-size: .8125rem; display: inline-flex; flex-shrink: 0; align-items: center; gap: .1875rem; color: var(--good); font-size: .75rem; font-weight: 600; }
+.checked-done .lucide { align-self: center; }
+.checked-note { --icon-size: .9375rem; display: flex; gap: .4375rem; padding: .375rem .5rem; border-radius: 7px; background: #eef2f6; color: var(--ink-mid); font-size: .8125rem; }
+.checked-note .lucide { margin-top: .1875rem; }
+.checked-note.is-good { background: var(--good-soft); color: #27693d; }
+.checked-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .375rem; margin-top: auto; padding-top: .125rem; }
+.checked-foot .text-button { margin-inline-start: auto; }
+
+/* 图和盖在上面的框：宽高比是图片自己的，框就和画面对得齐 */
+.shot { position: relative; display: block; width: min(100%, var(--shot-height) * var(--ratio)); aspect-ratio: var(--ratio); }
+.shot img { width: 100%; height: 100%; }
+.shot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.shot rect { fill: none; stroke: var(--kind); stroke-width: 2; vector-effect: non-scaling-stroke; forced-color-adjust: none; }
+.shot rect.is-dashed { stroke-dasharray: 7 4; }
+.shot rect.shot-under { stroke: rgb(255 255 255 / .8); stroke-width: 4; }
+.shot-number { position: absolute; box-shadow: 0 0 0 1px rgb(255 255 255 / .8); transform: translate(-1px, -100%); pointer-events: none; }
+.shot-number.is-inside { transform: translate(3px, 3px); } /* 贴着图片上边的，放到框里面 */
+.shot .is-handled { opacity: .35; }
+.shot-note { position: absolute; inset: 0; display: grid; place-items: center; background: var(--canvas); color: #fff; font-size: .8125rem; }
+
+.differences { display: grid; gap: .4375rem; margin: 0; padding: 0; list-style: none; font-size: .8125rem; }
+.differences li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
+.differences li > p { flex: 1 1 11rem; min-width: 0; color: var(--ink-mid); line-height: 1.6; }
+.differences li > p b { margin-inline-end: .4375rem; color: var(--ink-strong); }
+.differences li.is-handled > :is(p, .kind-number) { opacity: .55; }
+.difference-actions { display: inline-flex; align-items: center; gap: .375rem; margin-inline-start: auto; }
+.difference-actions .button-small { min-height: 1.625rem; padding: 0 .5rem; font-size: .75rem; }
+.difference-actions em { font-size: .75rem; font-style: normal; font-weight: 600; }
+.difference-actions .is-applied { color: var(--good); }
+.difference-actions .is-kept { color: var(--muted); }
+.difference-actions .text-button { font-size: .75rem; }
+
+/* -- 放大看 ------------------------------------------------------------------------------- */
+
+.dialog:has(.zoom) { width: min(92rem, calc(100vw - 1.5rem)); }
+.dialog-body:has(.zoom) { padding: .875rem; }
+.zoom { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: .875rem; }
+.zoom:focus { outline: none; }
+.zoom-picture { --shot-height: calc(100dvh - 7.5rem); display: grid; place-items: center; min-height: 24rem; border-radius: 8px; background: var(--canvas); overflow: clip; }
+.zoom-side { display: flex; flex-direction: column; gap: .75rem; min-height: 0; max-height: calc(100dvh - 7.5rem); }
+.zoom-list { flex: 1; min-height: 0; overflow-y: auto; }
+.zoom-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.zoom-actions .is-wide { grid-column: 1 / -1; }
+.zoom-actions .button { padding-inline: .5rem; }
+.zoom-actions .button > .lucide:last-child:not(:first-child) { margin-inline-start: -.125rem; }
+@media (max-width: 60rem) {
+  .zoom { grid-template-columns: minmax(0, 1fr); }
+  .zoom-picture { --shot-height: 50dvh; min-height: 12rem; }
+  .zoom-side { max-height: none; }
+}
+@container main (width < 36rem) {
+  .checked-filters, .checked-list, .checked-pages { padding-inline: .875rem; }
+  .segments { flex-wrap: wrap; }
+}
+@media (forced-colors: active) {
+  .segments button[aria-pressed='true'], .count-button[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

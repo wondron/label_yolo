@@ -44,6 +44,9 @@ export function useProject(): ProjectState {
   return state
 }
 
+/** 训练、质检不动图片和标注：它们有进展时，不用重读图片列表。 */
+const READING_ONLY: ReadonlySet<Job['kind']> = new Set(['train', 'label_check'])
+
 const ACTIVE_POLL_MS = 1000
 const IDLE_POLL_MS = 10_000
 /** 图片列表最快隔多久重新读一次。 */
@@ -130,7 +133,7 @@ export function ProjectProvider({ projectId, fallback, children }: {
     let ended = false
     for (const job of next) {
       const old = before.get(job.id)
-      if (!old || old.done !== job.done) changed ||= job.done > 0 && job.kind !== 'train' // 训练不动图片和标注
+      if (!old || old.done !== job.done) changed ||= job.done > 0 && !READING_ONLY.has(job.kind)
       if (!old || !isActive(old) || isActive(job)) continue
       ended = true
       if (job.status === 'finished') toast(`${job.title}完成：${job.result}`)

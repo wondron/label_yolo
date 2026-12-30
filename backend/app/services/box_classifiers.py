@@ -162,6 +162,11 @@ class BoxSorter:
         self._loaded = loaded
 
     @property
+    def classifiers(self) -> list[Classifier]:
+        """用的是哪几个。"""
+        return [classifier for classifier, _ in self._loaded]
+
+    @property
     def class_ids(self) -> set[int]:
         """它们会把框定成哪些类别。"""
         return {class_id for classifier, _ in self._loaded for class_id in classifier.class_ids}

@@ -83,6 +83,11 @@ class ImagesRepository:
     def has(self, project: Project, key: str, name: str) -> bool:
         return self._find(project, key, name) is not None
 
+    def where(self, project: Project, name: str) -> str | None:
+        """这张图现在在哪一批，不在了是 None。图片名全项目不重复，挪了也不变。"""
+        keys = (path.name for path in project.images_dir.iterdir())
+        return next((key for key in keys if self.has(project, key, name)), None)
+
     def read(self, project: Project, key: str, name: str) -> np.ndarray | None:
         """像素（BGR）；文件不在了或者坏了返回 None。"""
         found = self._find(project, key, name)

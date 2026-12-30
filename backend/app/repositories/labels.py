@@ -23,6 +23,9 @@ from app.core.errors import AppError
 from app.repositories.files import atomic_write, copy_file, read_file, remove_file
 from app.repositories.projects import Project
 
+# .txt 的 (修改时间, 大小)，和有没有跳过标记：三样都没变，标注就没变
+LabelStamp = tuple[int, int, bool]
+
 
 @dataclass(frozen=True, slots=True)
 class Box:
@@ -131,13 +134,21 @@ class LabelsRepository:
             return Annotation(status, boxes, _version(None, False))
         return self._annotation(label, skipped, label_path.name)
 
+    def read_text(self, project: Project, key: str, name: str) -> str:
+        """.txt 里原原本本的内容：别的工具写的小数位数、空行都在。没有这个文件就是空的。"""
+        try:
+            return read_file(self._paths(project, key, name)[0]).decode("utf-8")
+        except FileNotFoundError:
+            return ""
+
     def write(
         self, project: Project, key: str, name: str, *, version: str, status: ImageStatus, boxes: list[Box],
-        durable: bool = True,
+        durable: bool = True, text: str | None = None,
     ) -> Annotation:
         """换掉这张图的标注；从 version 之后文件被别人改过就不写。
 
         durable=False：成批导入时用，不等每个文件都写进磁盘，快几十倍；断电最多重新导入一次。
+        text：.txt 原来的内容，和 boxes 是一回事。撤销改动时照它写，和改之前一个字节不差。
         """
         label_path, skip_path, auto_path = self._paths(project, key, name)
         with project.lock:
@@ -155,7 +166,7 @@ class LabelsRepository:
             if status is ImageStatus.SUGGESTED:  # 撤销了一次确认
                 atomic_write(auto_path, format_label(boxes, confidence=True), durable=durable)
             if status is ImageStatus.DONE or (status is ImageStatus.SKIPPED and boxes):
-                label = format_label(boxes)
+                label = format_label(boxes) if text is None else text.encode("utf-8")
                 atomic_write(label_path, label, durable=durable)
             else:
                 label = None
@@ -241,6 +252,23 @@ class LabelsRepository:
             if name not in states and entry.stat().st_size > 0:
                 states[name] = state(ImageStatus.SUGGESTED, entry)
         return states
+
+    def stamps(self, project: Project, key: str) -> dict[str, LabelStamp]:
+        """图片名 -> 它的 .txt 现在什么样，没有 .txt 的不在里面。列一次目录得到：哪几张的标注变过，不用打开就知道。"""
+        found: dict[str, tuple[int, int]] = {}
+        skipped = set()
+        try:
+            with os.scandir(project.labels_dir / key) as entries:
+                for entry in entries:
+                    stem, _, suffix = entry.name.rpartition(".")
+                    if suffix == "txt":
+                        stat = entry.stat()
+                        found[stem] = (stat.st_mtime_ns, stat.st_size)
+                    elif suffix == "skip":
+                        skipped.add(stem)
+        except FileNotFoundError:
+            return {}
+        return {name: (*stamp, name in skipped) for name, stamp in found.items()}
 
     @staticmethod
     def _cached_ids(project: Project, entry: os.DirEntry[str]) -> tuple[int, ...]:

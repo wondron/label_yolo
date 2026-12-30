@@ -64,6 +64,11 @@ ERROR_STATUS: dict[str, int] = {
     "CLASSIFIER_UNUSABLE": 409,
     "TOO_FEW_BOXES": 422,
     "TRAINER_UNAVAILABLE": 503,
+    # 标注质检
+    "NOTHING_TO_CHECK": 422,
+    "CHECK_BUSY": 409,
+    "CHECK_NOT_FOUND": 404,
+    "CHECK_CONFLICT": 409,
     # 导出
     "MERGE_INVALID": 422,
     "EXPORT_EMPTY": 422,

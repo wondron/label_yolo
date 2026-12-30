@@ -52,6 +52,34 @@ def save_colour_model(
     return path
 
 
+GRID = ((0.0625, 0.4375), (0.5625, 0.9375))  # 下面这个模型标出来的框，两条边在哪儿
+
+
+def save_grid_model(path: Path, names: dict[int, str]) -> Path:
+    """把图平均分成四格，每格中间一个框：哪个颜色最亮就是哪一类（红、绿、蓝是类别 0、1、2），有多亮就有多大把握，黑的没有。
+
+    图要是正方形，不然四周要补灰，格子就对不上了。框的边在 GRID 里。
+    """
+    centres = [(SIZE * (0.25 + 0.5 * column), SIZE * (0.25 + 0.5 * row)) for row in range(2) for column in range(2)]
+    side = SIZE * (GRID[0][1] - GRID[0][0])
+    boxes = np.array([(x, y, side, side) for x, y in centres], np.float32).T[None]
+    nodes = [
+        helper.make_node("AveragePool", ["images"], ["means"], kernel_shape=[SIZE // 2] * 2, strides=[SIZE // 2] * 2),
+        helper.make_node("Reshape", ["means", "shape"], ["scores"]),
+        helper.make_node("Concat", ["boxes", "scores"], ["output0"], axis=1),
+    ]
+    graph = helper.make_graph(
+        nodes, "grid",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, SIZE, SIZE])],
+        [helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 7, 4])],
+        [numpy_helper.from_array(boxes, "boxes"), numpy_helper.from_array(np.array([1, 3, 4], np.int64), "shape")],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=8)
+    helper.set_model_props(model, {"task": "detect", "names": repr(names), "imgsz": repr([SIZE, SIZE])})
+    save_model(model, str(path))
+    return path
+
+
 def blue_classifier() -> bytes:
     """装作训练好的框分类器：小图越蓝，越有把握是「挑出来的类别」；平均的蓝是 128 时正好一半。"""
     weights = np.zeros((2, 3, 1, 1), np.float32)

@@ -38,6 +38,18 @@ def atomic_write(path: Path, data: bytes, *, durable: bool = False) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def append_line(path: Path, line: bytes) -> None:
+    """在已有的文件末尾添一行，真正写进磁盘再返回。上次写到一半停下的，另起一行接着写：坏的只有那半行。"""
+    with _patiently(lambda: path.open("r+b")) as file:
+        if file.seek(0, os.SEEK_END) > 0:
+            file.seek(-1, os.SEEK_END)
+            if file.read(1) != b"\n":
+                file.write(b"\n")
+        file.write(line + b"\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+
 def move_file(source: Path, target: Path) -> None:
     """在同一个盘里换个地方：要么过去了，要么没动，没有「搬了一半」。target 已经有了会被换掉，先看清楚再用。"""
     _patiently(lambda: os.replace(source, target))

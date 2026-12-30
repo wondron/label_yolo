@@ -1,8 +1,10 @@
 import { request, upload } from '../shared/api'
 import type { ClassifierChange } from './classifiers'
+import { checkQuery, type CheckFilter } from './labelCheck'
 import type {
-  Annotation, AutoLabelChoices, AutoLabelInfo, BatchRecord, Box, BoxCounts, Classifier, ClassifierList, ClassUsage, DatasetExport, ImageEntry, ImageRef,
-  ImageStatus, Job, MissingProject, Model, Project, ServerFolder, ServerSettings, Session, SplitMode,
+  Annotation, AutoLabelChoices, AutoLabelInfo, BatchRecord, Box, BoxCounts, CheckedImage, CheckedImages, Classifier, ClassifierList, ClassUsage,
+  DatasetExport, FixAction, ImageEntry, ImageRef, ImageStatus, Job, LabelCheck, MissingProject, Model, Project, ServerFolder, ServerSettings, Session,
+  SplitMode,
 } from './types'
 
 const project = (id: string) => `/api/projects/${id}`
@@ -127,6 +129,21 @@ export const detectImage = (id: string, ref: ImageRef, json: AutoLabelChoices) =
 export const settleSuggestions = (id: string, batches: string[], accept: boolean) =>
   request<{ images: number }>(`${project(id)}/suggestions/${accept ? 'confirm' : 'clear'}`, {
     method: 'POST', json: { batches }, action: accept ? '确认' : '清除',
+  })
+
+// -- 标注质检 ----------------------------------------------------------------------------------
+
+export const getLabelCheck = async (id: string, signal?: AbortSignal) =>
+  (await request<{ check: LabelCheck | null }>(`${project(id)}/label-check`, { signal, action: '读取质检结果' })).check
+export const startLabelCheck = (id: string, json: { model: string; confidence: number; iou: number; batches: string[] }) =>
+  request<Job>(`${project(id)}/label-check`, { method: 'POST', json, action: '开始检查' })
+export const listCheckedImages = (id: string, filter: CheckFilter, offset: number, limit: number, signal?: AbortSignal) =>
+  request<CheckedImages>(`${project(id)}/label-check/images?${checkQuery(filter, offset, limit)}`, { signal, action: '读取对不上的图片' })
+const FIXES: Record<FixAction, string> = { apply: '按模型改', keep: '标明不改', undo: '撤销' }
+/** check：看的是哪一次的结果，已经重新检查过就不会动。listed：图片列表里这一张现在的样子。 */
+export const fixDifferences = (id: string, name: string, json: { check: string; action: FixAction; differences: number[] }) =>
+  request<{ image: CheckedImage; check: LabelCheck; listed: ImageEntry }>(`${project(id)}/label-check/images/${encodeURIComponent(name)}`, {
+    method: 'POST', json, action: FIXES[json.action],
   })
 
 // -- 导出、任务 --------------------------------------------------------------------------------

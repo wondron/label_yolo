@@ -31,6 +31,13 @@ const GROUPS: readonly { title: string; keys: readonly (readonly [string, string
     ['按住 H', '暂时藏起所有的框'],
     ['/', '按图片名找'],
   ] },
+  { title: '标注质检，点开图放大看时', keys: [
+    ['A', '没处理的都按模型的改，看下一张'],
+    ['S', '标注没错，都不改，看下一张'],
+    ['←  →', '上一张、下一张，到了这一页的头尾接着翻页'],
+    ['E', '去标注页改这一张，改完点「回到标注质检」'],
+    ['Esc', '关掉'],
+  ] },
 ]
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {

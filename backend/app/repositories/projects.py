@@ -9,6 +9,7 @@
     labels/<批次>/<图片>.auto       模型标的、还没人确认的框
     models/<模型>.onnx              自动标注用的模型
     auto_label.json                 上次自动标注选了什么
+    label_check.jsonl               最近一次标注质检的结果
     classifiers/                    分类器：把一个类别的框分成两类
     exports/<名字>/                 导出的数据集
     .cache/                         上传中的文件和缩略图，没有任务在跑时可以删
@@ -62,6 +63,7 @@ class Project:
         self.info = info
         self.classes_file = root / "classes.txt"
         self.auto_label_file = root / "auto_label.json"
+        self.label_check_file = root / "label_check.jsonl"
         self.batches_dir = root / "batches"
         self.images_dir = root / "images"
         self.labels_dir = root / "labels"

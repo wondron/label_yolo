@@ -35,6 +35,8 @@ export function AutoLabelPage() {
   const [error, setError] = useState<string | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const running = jobs.find(job => job.kind === 'auto_label' && isActive(job))
+  /** 正在标、正在质检、排着队的任务用着的模型。 */
+  const using = new Set(jobs.filter(job => (job.kind === 'auto_label' || job.kind === 'label_check') && isActive(job)).map(job => job.subject))
   const model = models?.find(entry => entry.name === choices.model && entry.problem === null) ?? null
   const mapping = useMemo(() => matchClasses(model?.classes ?? [], classes, choices.class_map), [model, classes, choices.class_map])
 
@@ -136,7 +138,7 @@ export function AutoLabelPage() {
             <label className="check"><input type="radio" name="model" checked={entry.name === choices.model} disabled={entry.problem !== null} onChange={() => choose({ ...choices, model: entry.name })} />
               <span><b>{entry.name}</b><small>{formatBytes(entry.size_bytes)}，{entry.classes.length} 类，{formatTime(entry.added_at)}</small>
                 {entry.problem && <small className="is-error">{entry.problem}</small>}</span></label>
-            <TipButton className="icon-button is-danger" label={`删除模型「${entry.name}」`} tip="删除" why={running?.subject === entry.name ? '正在用它标，做完才能删' : null} onClick={() => setDoomed(entry)}><Trash2 /></TipButton>
+            <TipButton className="icon-button is-danger" label={`删除模型「${entry.name}」`} tip="删除" why={using.has(entry.name) ? '正在用它，做完才能删' : null} onClick={() => setDoomed(entry)}><Trash2 /></TipButton>
           </li>)}</ul>}
           {models?.length === 0 && <p className="panel-body">让训练过的模型先标一遍，你来确认和改错，比从头画快得多。</p>}
           <input ref={file} type="file" accept=".onnx,.pt" hidden aria-label="模型文件" onChange={event => {

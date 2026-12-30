@@ -59,4 +59,5 @@ def delete_class(state: StateDep, project: ProjectDep, class_id: ClassId) -> Cla
         names = state.classes.remove_last(project, class_id, done[class_id] + others[class_id])
         state.auto_label.forget_class(project, class_id)
         state.box_classifiers.forget_class(project, class_id)
+        state.label_check.forget_class(project, class_id)
     return _response(names)

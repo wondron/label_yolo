@@ -24,6 +24,11 @@ INTERVAL_MAX_SECONDS = 3600.0
 CONFIDENCE_MIN = 0.01
 CONFIDENCE_MAX = 0.99
 
+# 标注质检：标注的框和模型的框重叠（IoU）到多少才算对上了，页面上可以改；后面两个是允许的范围
+CHECK_IOU = 0.5
+CHECK_IOU_MIN = 0.1
+CHECK_IOU_MAX = 0.9
+
 # 分类器刚建好时的设置，每个分类器可以自己改：
 # 最小边（像素），框的短边不到它就不拿来训练，自动标注时也不判；后面两个是允许的范围
 CLASSIFIER_MIN_SIDE = 80

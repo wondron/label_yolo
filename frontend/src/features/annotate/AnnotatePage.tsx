@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { deleteImages, detectImage, getAnnotation, getAutoLabel, imageUrl, moveImages } from '../../entities/api'
 import { shortName } from '../../entities/images'
 import { imageId, imageRef, type BatchRecord, type ImageEntry, type ImageStatus } from '../../entities/types'
@@ -42,9 +42,20 @@ function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
 }
 
-export function AnnotatePage({ visible }: {
+/** 这一页藏起来的时候，别的页要它做的。 */
+export interface AnnotateHandle {
+  /** 没存完的改动先存上。 */
+  flush: () => Promise<boolean>
+  /** 这张图的标注在别的页上改过了：正开着它的话，换成改过的。 */
+  relabelled: (id: string) => void
+}
+
+export function AnnotatePage({ ref, visible, onBack }: {
+  ref?: Ref<AnnotateHandle>
   /** 切到别的页时它还留着，只是藏起来，这时不理会按键。 */
   visible: boolean
+  /** 从标注质检页过来改一张的，改完回去；不是从那里来的是 null。 */
+  onBack: (() => void) | null
 }) {
   const { project, classes, batches, images, refresh, patchImage, dropImages, relocateImages, setClasses, needClassIds } = useProject()
   const [{ image: asked }, navigate] = useRoute()
@@ -95,6 +106,11 @@ export function AnnotatePage({ visible }: {
     status: now.status, has_boxes: now.boxes.length > 0, class_ids: [...new Set(now.boxes.map(box => box.class_id))].sort((a, b) => a - b),
   }))
   const { snapshot, saveState, flush, reload, canUndo, canRedo } = session
+  useImperativeHandle(ref, () => ({
+    flush,
+    // 手上还有没存上的改动就不换：换了就丢了。它再去存的时候会发现冲突，由人来定
+    relabelled: changed => { if (id !== null && imageRef(changed).name === imageRef(id).name && saveState.kind === 'saved') reload() },
+  }), [flush, reload, id, saveState.kind])
   const boxes = snapshot?.boxes ?? []
   const selected = boxes.find(box => box.id === selectedId) ?? null
   const activeClassId = chosenClass !== null && chosenClass < classes.length ? chosenClass : classes.length > 0 ? 0 : null
@@ -401,6 +417,7 @@ export function AnnotatePage({ visible }: {
 
     <section className="work" aria-label="画布">
       <div className="toolbar">
+        {onBack && <button type="button" className="button button-small" onClick={onBack}><ArrowLeft />回到标注质检</button>}
         <TipButton className="icon-button" label="上一张" keys="Q" onClick={() => step(-1)}><ArrowLeft /></TipButton>
         <TipButton className="icon-button" label="下一张" keys="W" onClick={() => step(1)}><ArrowRight /></TipButton>
         <p className="toolbar-name" title={`${batchName}\n${current.name}`}><b>{shortName(current)}</b><small>{batchName}</small></p>

@@ -45,7 +45,7 @@ export function JobsMenu({ uploads }: { uploads: Uploads }) {
     {tip}
     <section id={panel} className="jobs-panel" aria-label="后台任务" {...(CAN_POPOVER ? { popover: 'auto' } : { hidden: !open })}>
       <h2>后台任务</h2>
-      {jobs.length === 0 && <p className="muted">还没有任务。抽帧、从文件夹导入、训练分类器、自动标注和导出会在这里显示进度。</p>}
+      {jobs.length === 0 && <p className="muted">还没有任务。抽帧、从文件夹导入、训练分类器、自动标注、标注质检和导出会在这里显示进度。</p>}
       <ul>{jobs.slice(0, 20).map(job => <li key={job.id} className={`job is-${job.status}`}>
         <div className="job-head"><b>{job.title}</b><time dateTime={job.created_at}>{formatTime(job.created_at)}</time></div>
         <p className="job-subject">{job.subject}</p>

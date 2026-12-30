@@ -1,13 +1,15 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { NO_PLACE } from '../../entities/labelCheck'
 import { Frame, type NavItem } from '../../shared/Frame'
 import {
-  ArrowLeft, CircleHelp, Images, LayoutGrid, LoaderCircle, PackageCheck, Settings2, Split, SquareDashedMousePointer, Tags, WandSparkles, type Icon,
+  ArrowLeft, CircleHelp, Images, LayoutGrid, LoaderCircle, PackageCheck, ScanSearch, Settings2, Split, SquareDashedMousePointer, Tags, WandSparkles,
+  type Icon,
 } from '../../shared/icons'
 import { useTitle } from '../../shared/page'
 import { TABS, formatRoute, useRoute, type Tab } from '../../shared/route'
 import { TipButton } from '../../shared/tip'
 import { Banner } from '../../shared/ui'
-import { AnnotatePage } from '../annotate/AnnotatePage'
+import { AnnotatePage, type AnnotateHandle } from '../annotate/AnnotatePage'
 import { ShortcutsDialog } from '../annotate/ShortcutsDialog'
 import { AutoLabelPage } from '../auto-label/AutoLabelPage'
 import { ClassesPage } from '../classes/ClassesPage'
@@ -16,6 +18,7 @@ import { ExportsPage } from '../exports/ExportsPage'
 import { ImagesPage } from '../images/ImagesPage'
 import { useUploads } from '../images/useUploads'
 import { JobsMenu } from '../jobs/JobsMenu'
+import { LabelCheckPage } from '../label-check/LabelCheckPage'
 import { ProjectDialog } from './ProjectDialog'
 import { ProjectProvider, useProject, type OpenFailure } from './useProject'
 
@@ -25,6 +28,7 @@ const PAGES: Record<Tab, { name: string; what: string; icon: Icon }> = {
   classes: { name: '类别', what: '要识别的目标', icon: Tags },
   classifiers: { name: '分类器', what: '把一个类别的框再分成两类', icon: Split },
   auto: { name: '自动标注', what: '模型先标一遍，再由人确认', icon: WandSparkles },
+  check: { name: '标注质检', what: '用模型查标好的图片，找出对不上的', icon: ScanSearch },
   exports: { name: '导出', what: '把标好的变成 YOLO 数据集', icon: PackageCheck },
 }
 
@@ -79,8 +83,12 @@ function Opening({ projectId, failed, onRetry }: { projectId: string; failed: Op
 
 function Shell() {
   const { project, classes, images, offline, reread, catchUp } = useProject()
-  const [{ tab }] = useRoute()
+  const [{ tab }, navigate] = useRoute()
   const uploads = useUploads()
+  const annotator = useRef<AnnotateHandle>(null)
+  /** 标注质检页看到哪儿了：那一页换走就没了，回来时凭它接着看。 */
+  const [checkPlace, setCheckPlace] = useState(NO_PLACE)
+  const flush = useCallback(async () => { await annotator.current?.flush() }, [])
   const [dialog, setDialog] = useState<'project' | 'keys' | null>(null)
   const waiting = images.filter(image => image.status === 'suggested').length
   useEffect(() => catchUp(), [tab, catchUp])
@@ -97,13 +105,16 @@ function Shell() {
       <TipButton className="icon-button" label="快捷键" onClick={() => setDialog('keys')}><CircleHelp /></TipButton>
     </>}>
     {/* 一直留着，只是藏起来：切到别的页再回来，正在看的图、缩放和没存完的改动都在 */}
-    <div className="tab-annotate" hidden={tab !== 'annotate'}><AnnotatePage visible={tab === 'annotate'} /></div>
+    <div className="tab-annotate" hidden={tab !== 'annotate'}><AnnotatePage ref={annotator} visible={tab === 'annotate'}
+      onBack={checkPlace.focus ? () => navigate({ tab: 'check' }) : null} /></div>
     {/* 换一页就是新的一块，从头看起，不留着上一页滚到的位置 */}
     {tab !== 'annotate' && <div className="page" key={tab}>
       {tab === 'images' && <ImagesPage uploads={uploads} />}
       {tab === 'classes' && <ClassesPage />}
       {tab === 'classifiers' && <ClassifiersPage />}
       {tab === 'auto' && <AutoLabelPage />}
+      {tab === 'check' && <LabelCheckPage place={checkPlace} onPlace={setCheckPlace} flush={flush}
+        onRelabelled={id => annotator.current?.relabelled(id)} onAnnotate={image => navigate({ tab: 'annotate', image })} />}
       {tab === 'exports' && <ExportsPage />}
     </div>}
     {dialog === 'project' && <ProjectDialog onClose={() => setDialog(null)} />}
