@@ -64,7 +64,7 @@ export function CountsText({ counts }: { counts: Counts }) {
   if (counts.total === 0) return <span className="muted">还没有图片</span>
   return <span className="counts-text">
     <span>已标 <b>{formatCount(counts.done)}</b> / {formatCount(counts.total)}</span>
-    <span>{percent(counts.done + counts.skipped, counts.total)}%</span>
+    <span>{percent(counts.done, counts.total)}%</span>
   </span>
 }
 
